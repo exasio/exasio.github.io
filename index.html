@@ -642,6 +642,25 @@ body:not(.control) .ctrlsrc{display:none}
 .lv-zm{color:#666;font-size:11px}
 .lv-s.todo{background:#eef0f1;color:#666}
 .lv-t td.m{font-family:Consolas,monospace;font-size:12px}.lv-t td small{color:#777;font-family:Roboto,sans-serif}
+.lv-head{display:flex;justify-content:space-between;align-items:center;gap:12px;background:#0A1628;color:#fff;padding:10px 14px;margin-bottom:12px;border-bottom:3px solid #C9A24A}
+.lv-head b{font-size:16px;letter-spacing:.06em}.lv-head span{color:#b9c3cf;font-size:13px}
+.lv-live{display:inline-block;width:10px;height:10px;border-radius:50%;background:#7a8a90;margin-right:8px;vertical-align:middle}.lv-live.on{background:#2E9E5B;box-shadow:0 0 0 4px rgba(46,158,91,.25)}
+.lv-hb .btn{background:#C9A24A;color:#0A1628;border:0;font-weight:700;padding:7px 12px}.lv-hb .btn:disabled{opacity:.4}
+.lv-kpis div.good{border-top-color:#2E9E5B}.lv-kpis div.good b{color:#1F6E3A}
+.lv-ch{display:flex;justify-content:space-between;align-items:baseline;gap:10px}.lv-ch span{font-size:12px;color:#666}
+.lv-p{display:inline-block;padding:2px 8px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;white-space:nowrap}
+.lv-p.high{background:#B3261E;color:#fff}.lv-p.mid{background:#FDF3E2;color:#8A5A12;border:1px solid #C9A24A}.lv-p.low{background:#eef0f1;color:#444}.lv-p.audit{background:#E2EEF0;color:#0B3A46}
+.lv-why{list-style:none;margin:0;padding:0;font-size:12.5px;display:flex;flex-direction:column;gap:2px}.lv-why li{padding-left:10px;border-left:3px solid #ccd}.lv-why li.high{border-color:#B3261E}.lv-why li.mid{border-color:#C9A24A}.lv-why li.more{color:#777;border:0}
+.lv-q tr.done td{opacity:.5}.lv-act{white-space:nowrap}.btn.sm{padding:5px 9px;font-size:12px;margin:0 4px 0 0}
+.lv-mk{font-size:12px;font-weight:600;padding:2px 6px}.lv-mk.ok{background:#DDF1E3;color:#1F6E3A}.lv-mk.recount{background:#FCEBD3;color:#8A5A12}
+.lv-lnk{background:none;border:0;color:#0B3A46;text-decoration:underline;cursor:pointer;font:inherit;font-size:12px;margin-left:6px}
+.lv-s.off{background:#eee;color:#888}.lv-t tr.off td{color:#999}.lv-t tr.fl td{background:#FFF8EC}
+.lv-red{color:#B3261E}.lv-grn{color:#1F6E3A}
+.lv-cad{display:flex;align-items:flex-end;gap:2px;height:90px;border-bottom:1px solid #ccd;padding-top:4px}.lv-cad i{flex:1;background:#0A1628;min-width:3px}.lv-cad i:last-child{background:#C9A24A}
+.lv-cadx{display:flex;justify-content:space-between;font-size:11px;color:#666;margin-top:3px}
+.lv-z.r-high{box-shadow:0 0 0 2px #B3261E inset}.lv-z.r-mid{box-shadow:0 0 0 2px #C9A24A inset}
+.lv-zr{font-size:11px;padding:4px 6px;margin:2px -4px -2px}.lv-zr.high{background:#FBE4E2;color:#8C1D16}.lv-zr.mid,.lv-zr.low{background:#FDF3E2;color:#7A4F0E}
+.lv-help summary{cursor:pointer;font-weight:700;color:#0A1628}.lv-help ul{font-size:13px;line-height:1.5;padding-left:18px}.lv-help p{font-size:13px}
 @media (max-width:1200px){.lv-kpis.lv6{grid-template-columns:repeat(3,1fr)}.lv-grid{grid-template-columns:1fr}}
 
 /* Écran de démarrage EXASIO */
@@ -2175,6 +2194,158 @@ body:not(.control) .ctrlsrc{display:none}
     });
     LIVE.timer = setInterval(() => renderLive(), 30000);
   }
+  /* ==== QC : moteur de détection des erreurs de comptage (pur, sans DOM) ==== */
+  function qcAnalyze(I){
+    const P = Object.assign({
+      keyMult: 6, keyMin: 20,          /* quantité tapée >= 6× la normale de la réf et >= 20 */
+      dblMax: 0.7, dblRatio: 0.45,     /* double bip : < 45 % du rythme habituel du terminal (max 0,7 s) */
+      burstLen: 5, burstMed: 0.45,     /* rafale : 5 scans identiques, intervalle médian < 0,45 s */
+      sessGap: 8 * 60000, overlap: 0.5, /* zone recomptée : 2 passages séparés de 8 min, 50 % de réf. communes */
+      lightZone: 0.25,                 /* zone < 25 % de la médiane (articles ET références) */
+      roundShare: 0.75, roundMin: 4,   /* quantités arrondies */
+      ecartAbs: 2, ecartRel: 0.25,     /* écart réf vs théorique */
+      gapMax: 5, auditPct: 0.05
+    }, I.params || {});
+    const norm = c => { const s = String(c == null ? "" : c).trim().replace(/\s+/g, ""); return /^\d+$/.test(s) ? (s.replace(/^0+/, "") || "0") : s.toUpperCase(); };
+    const med = a => { if(!a.length) return 0; const b = a.slice().sort((x, y) => x - y), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+    const keyOf = I.keyOf || norm;
+    const L = (I.lines || []).map((l, i) => Object.assign({}, l, {i, k: keyOf(l.code), ts: Date.parse(l.t), q: +l.qty || 0}));
+    const closed = new Set(I.closed || []), plan = I.plan || new Set(), theo = I.theo || null;
+    const Z = {}, zget = z => Z[z] = Z[z] || {z, L: [], flags: [], score: 0};
+    L.forEach(l => zget(l.zone).L.push(l));
+    const lineFlags = {}, flagLine = (l, code) => { (lineFlags[l.i] = lineFlags[l.i] || []).push(code); };
+    const W = {high: 3, mid: 2, low: 1};
+    const flag = (z, lvl, code, txt, lines) => { const x = zget(z); x.flags.push({lvl, code, txt}); (lines || []).forEach(l => flagLine(l, code)); };
+    const gflags = [];
+    const fmtT = t => new Date(t).toLocaleTimeString("fr-FR", {hour: "2-digit", minute: "2-digit"});
+
+    /* Normale par référence : médiane des autres lignes de la même réf. */
+    const byRef = {}; L.forEach(l => (byRef[l.k] = byRef[l.k] || []).push(l));
+    /* Rythme habituel de chaque terminal entre deux scans identiques (comptage pièce par pièce) */
+    const devPace = {}; { const iv = {}; const srt = L.slice().sort((a, b) => a.ts - b.ts); const last = {};
+      srt.forEach(l => { const p = last[l.dev]; if(p && p.k === l.k && p.q === 1 && l.q === 1 && p.zone === l.zone){ const d = (l.ts - p.ts) / 1000; if(d < 5) (iv[l.dev] = iv[l.dev] || []).push(d); } last[l.dev] = l; });
+      Object.entries(iv).forEach(([d, a]) => { if(a.length >= 10) devPace[d] = med(a); }); }
+    const typedQ = L.filter(l => l.q > 1).map(l => l.q).sort((a, b) => a - b);
+    const typedHi = typedQ.length >= 20 ? typedQ[Math.floor(typedQ.length * .97)] * 1.4 : Infinity;
+
+    Object.values(Z).forEach(x => {
+      const zl = x.L.slice().sort((a, b) => a.ts - b.ts);
+      const zMed = med(zl.map(l => l.q)) || 1;
+      /* R1 quantité tapée aberrante (zéro en trop, touche doublée) */
+      zl.forEach(l => {
+        if(l.q < P.keyMin) return;
+        const th = theo && theo.get(l.k);
+        const others = byRef[l.k].filter(o => o !== l && o.q > 1).map(o => o.q);
+        const s = String(l.q), hintTxt = s.endsWith("0") ? " (zéro en trop ?)" : /^(\d)\1+$/.test(s) ? " (touche doublée ?)" : "";
+        if(th && th.qty != null){
+          if(l.q >= Math.max(10, (th.qty + 1) * 3)) flag(x.z, "high", "saisie", "Quantité " + l.q + " tapée pour " + l.code + " alors que le stock théorique est de " + th.qty + hintTxt + ".", [l]);
+        } else if(others.length && l.q >= med(others) * 10 && l.q > typedHi / 2){
+          flag(x.z, "mid", "saisie", "Quantité " + l.q + " tapée pour " + l.code + " alors qu’ailleurs cette réf. est comptée " + med(others) + hintTxt + ".", [l]);
+        } else if(l.q > typedHi){
+          flag(x.z, "mid", "saisie", "Quantité exceptionnelle : " + l.q + " pour " + l.code + " (au-dessus de " + Math.round(typedHi) + ", plus grosse quantité habituelle de l’inventaire)" + hintTxt + ".", [l]);
+        }
+      });
+      /* R2/R6 doubles bips et rafales : séries du même code, même terminal */
+      let run = [];
+      const flush = () => {
+        if(run.length >= 2){
+          const iv = []; for(let i = 1; i < run.length; i++) iv.push((run[i].ts - run[i - 1].ts) / 1000);
+          const mi = med(iv);
+          if(run.length >= P.burstLen && mi < P.burstMed){
+            flag(x.z, "mid", "rafale", run.length + " scans de " + run[0].code + " en " + Math.round((run[run.length - 1].ts - run[0].ts) / 100) / 10 + " s : un même article scanné plusieurs fois ?", run);
+          } else {
+            const typ = run.length > 2 ? mi : 1.5;
+            const thr = Math.min(P.dblMax, P.dblRatio * (devPace[run[0].dev] || 1.4));
+            for(let i = 1; i < run.length; i++){ const d = (run[i].ts - run[i - 1].ts) / 1000; if(d < thr){ flag(x.z, "mid", "doublon", "Double bip probable sur " + run[i].code + " (" + d.toFixed(1) + " s d’écart) à " + fmtT(run[i].ts) + ".", [run[i]]); } }
+          }
+        }
+        run = [];
+      };
+      zl.forEach(l => { const p = run[run.length - 1]; if(p && p.k === l.k && p.dev === l.dev && p.q === 1 && l.q === 1) run.push(l); else { flush(); if(l.q === 1) run.push(l); } });
+      flush();
+      /* R3 zone comptée deux fois : passages séparés avec beaucoup de références communes */
+      const sess = []; zl.forEach(l => { const s = sess.find(s => s.dev === l.dev && l.ts - s.t1 < P.sessGap); if(s){ s.L.push(l); s.t1 = l.ts; } else sess.push({dev: l.dev, who: l.who, t0: l.ts, t1: l.ts, L: [l]}); });
+      if(sess.length >= 2){
+        let worst = 0, pair = null;
+        for(let a = 0; a < sess.length; a++) for(let b = a + 1; b < sess.length; b++){
+          const A = new Set(sess[a].L.map(l => l.k)), B = new Set(sess[b].L.map(l => l.k)); let c = 0; A.forEach(k => { if(B.has(k)) c++; });
+          const j = c / Math.min(A.size, B.size); if(j > worst){ worst = j; pair = [sess[a], sess[b]]; }
+        }
+        if(pair && worst >= P.overlap && Math.min(pair[0].L.length, pair[1].L.length) >= 3){
+          flag(x.z, "high", "double", "Zone comptée deux fois : passages de " + fmtT(pair[0].t0) + " (" + (pair[0].who || "?") + ") et " + fmtT(pair[1].t0) + " (" + (pair[1].who || "?") + "), " + Math.round(worst * 100) + " % de références communes. Les quantités s’additionnent.", pair[1].L);
+        } else if(new Set(sess.map(s => s.dev)).size > 1){
+          flag(x.z, "low", "partage", "Zone partagée entre " + new Set(sess.map(s => s.dev)).size + " terminaux (" + [...new Set(sess.map(s => s.who))].join(", ") + ") : vérifier que les rayons n’ont pas été comptés deux fois.", []);
+        }
+      }
+      /* R5 quantités arrondies */
+      const big = zl.filter(l => l.q >= 10);
+      if(big.length >= P.roundMin){ const r = big.filter(l => l.q % 5 === 0).length / big.length; if(r >= P.roundShare) flag(x.z, "mid", "arrondi", Math.round(r * 100) + " % des grosses quantités sont des multiples de 5 : comptage estimé plutôt que compté ?", big.filter(l => l.q % 5 === 0)); }
+      /* Saisies manuelles et quantités élevées */
+      const man = zl.filter(l => l.src === "manuel"); if(man.length >= 3) flag(x.z, "low", "manuel", man.length + " codes tapés à la main : risque d’erreur de code.", man);
+    });
+
+    /* R4 zone anormalement légère (étagère oubliée ?) */
+    const done = Object.values(Z).filter(x => closed.has(x.z) && x.L.length);
+    const mQ = med(done.map(x => x.L.reduce((a, l) => a + l.q, 0))), mR = med(done.map(x => new Set(x.L.map(l => l.k)).size));
+    if(done.length >= 5) done.forEach(x => { const q = x.L.reduce((a, l) => a + l.q, 0), r = new Set(x.L.map(l => l.k)).size; if(q < mQ * P.lightZone && r < mR * P.lightZone) flag(x.z, "low", "leger", "Zone très légère : " + q + " articles, " + r + " réf. (normale " + Math.round(mQ) + " art., " + Math.round(mR) + " réf.) : étagère oubliée ?", []); });
+    closed.forEach(z => { if(!(Z[z] && Z[z].L.length)) flag(z, "mid", "vide", "Zone fermée sans aucun article : zone vide ou oubli ?", []); });
+
+    /* R7 zones sautées dans la numérotation (sans plan) */
+    const gaps = [];
+    if(!plan.size){
+      const by = {}; Object.keys(Z).forEach(z => { const m = z.match(/^(.*?)(\d+)$/); if(m && Z[z].L.length) (by[m[1]] = by[m[1]] || []).push({n: +m[2], w: m[2].length}); });
+      Object.entries(by).forEach(([p, a]) => { a.sort((x, y) => x.n - y.n); for(let i = 1; i < a.length; i++){ const d = a[i].n - a[i - 1].n; if(d > 1 && d - 1 <= P.gapMax) for(let n = a[i - 1].n + 1; n < a[i].n; n++) gaps.push(p + String(n).padStart(a[i].w, "0")); } });
+      if(gaps.length) gflags.push({lvl: "mid", code: "saut", txt: "Zone" + (gaps.length > 1 ? "s" : "") + " absente" + (gaps.length > 1 ? "s" : "") + " de la numérotation : " + gaps.slice(0, 12).join(", ") + (gaps.length > 12 ? "…" : "") + ". Oubli, ou étiquette non posée ?"});
+    } else {
+      [...plan].forEach(z => { if(!Z[z] || !Z[z].L.length) gaps.push(z); });
+    }
+
+    /* R8 écarts par référence vs stock théorique */
+    const ecarts = [];
+    if(theo && theo.size){
+      const cnt = new Map(); L.forEach(l => cnt.set(l.k, (cnt.get(l.k) || 0) + l.q));
+      theo.forEach((t, k) => {
+        const c = cnt.get(k) || 0, th = t.qty; if(th == null) return;
+        const d = c - th; if(Math.abs(d) < Math.max(P.ecartAbs, Math.abs(th) * P.ecartRel)) return;
+        let kind = d > 0 ? "surplus" : "manque", hint = "";
+        let line = null;
+        (byRef[k] || []).forEach(l => { const s = String(l.q);
+          if(l.q >= 10 && l.q % 10 === 0 && Math.abs(d - (l.q - l.q / 10)) <= 1){ hint = "zéro en trop sur la ligne " + l.q + " (zone " + l.zone + ") ?"; line = l; }
+          else if(/^(\d)\1$/.test(s) && Math.abs(d - (l.q - l.q / 11)) <= 1){ hint = "touche doublée sur la ligne " + l.q + " (zone " + l.zone + ") ?"; line = l; } });
+        if(line){}
+        else if(th >= 3 && c >= th * 1.8 && c <= th * 2.2) hint = "compté environ deux fois ?";
+        else if(th >= 1 && c >= 10 && c >= th * 8) hint = "erreur de saisie ×10 ?";
+        else if(c === 0) hint = "non trouvée : réserve, autre emplacement ou démarque ?";
+        const zones = [...new Set((byRef[k] || []).map(l => l.zone))];
+        ecarts.push({k, label: t.label || k, name: t.name || "", th, c, d, val: t.cost != null ? d * t.cost : null, kind, hint, zones, line, strong: !!line || (th >= 1 && c >= 10 && c >= th * 8)});
+      });
+      ecarts.sort((a, b) => Math.abs(b.val != null ? b.val : b.d) - Math.abs(a.val != null ? a.val : a.d));
+      ecarts.forEach(e => {
+        if(!e.zones.length) return;
+        const lvl = e.strong ? "mid" : "low";
+        if(lvl === "low") return; /* simple écart : listé dans le tableau des écarts, pas compté dans le risque de zone */
+        (e.line ? [e.line.zone] : e.zones).forEach(z => flag(z, lvl, "ecart", "Écart " + (e.d > 0 ? "+" : "") + e.d + " sur " + e.label + (e.name ? " (" + e.name.slice(0, 30) + ")" : "") + " : compté " + e.c + ", théorique " + e.th + (e.hint ? ", " + e.hint : "") + ".", (byRef[e.k] || []).filter(l => l.zone === z)));
+      });
+    }
+
+    /* Corrections par zone (journal) */
+    const corr = {}; (I.log || []).forEach(x => { if(x.zone && /correct|supprim|annul|modif/i.test(x.action || "")) corr[x.zone] = (corr[x.zone] || 0) + 1; });
+    Object.entries(corr).forEach(([z, n]) => { if(n >= 3) flag(z, "low", "corr", n + " corrections dans la zone : comptage hésitant.", []); });
+
+    /* File de recomptage : risque + contrôle aléatoire */
+    Object.values(Z).forEach(x => { const m = {}; x.flags.forEach(f => { m[f.code] = Math.max(m[f.code] || 0, W[f.lvl]); }); x.score = Object.values(m).reduce((a, b) => a + b, 0); });
+    const zones = Object.values(Z).map(x => { x.lvl = x.flags.some(f => f.lvl === "high") ? "high" : x.score >= 2 ? "mid" : x.score ? "low" : "ok"; x.qty = x.L.reduce((a, l) => a + l.q, 0); return x; });
+    const risky = zones.filter(x => x.score >= 2).sort((a, b) => b.score - a.score);
+    const calm = zones.filter(x => x.score < 2 && closed.has(x.z) && x.L.length);
+    let seed = 0; String(I.seed || "x").split("").forEach(c => { seed = (seed * 31 + c.charCodeAt(0)) >>> 0; });
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    const nAudit = calm.length ? Math.max(1, Math.round((calm.length + risky.length) * P.auditPct)) : 0;
+    const audit = calm.slice().sort((a, b) => a.z.localeCompare(b.z)).map(x => [rnd(), x]).sort((a, b) => a[0] - b[0]).slice(0, nAudit).map(a => a[1]);
+    const queue = risky.map(x => ({z: x.z, kind: "risk", score: x.score, lvl: x.lvl, reasons: x.flags})).concat(audit.map(x => ({z: x.z, kind: "audit", score: 0, lvl: "ok", reasons: [{lvl: "low", code: "audit", txt: "Contrôle aléatoire (" + Math.round(P.auditPct * 100) + " % des zones sans alerte) : mesure la fiabilité réelle de l’équipe."}]})));
+    const doneZ = zones.filter(x => closed.has(x.z));
+    const reliability = doneZ.length ? Math.round(doneZ.filter(x => x.score < 2).length * 100 / doneZ.length) : null;
+    return {zones: Z, lineFlags, gflags, gaps, ecarts, queue, reliability};
+  }
   function liveModel(){
     const now = Date.now(), rows = Object.values(LIVE.rows);
     const L = [].concat(...Object.values(LIVE.lines)), LOG = [].concat(...Object.values(LIVE.logs));
@@ -2182,11 +2353,15 @@ body:not(.control) .ctrlsrc{display:none}
     const closed = new Set(), open = {};
     rows.forEach(r => { (r.done || []).forEach(z => closed.add(z)); if(r.zone && !r.finished) open[r.zone] = {who: r.who, at: r.at, dev: r.dev}; });
     Object.values(LIVE.zones).forEach(zs => Object.entries(zs).forEach(([z, x]) => { if(x.status === "closed") closed.add(z); else if(x.status === "open" && !open[z]) open[z] = {who: x.who, at: x.at, dev: x.device}; }));
+    /* Contrôle qualité : moteur de détection (stock théorique si chargé) */
+    const keyOf = code => { if(master){ const i = masterIdx.get(normCode(code)); if(i !== undefined) return "I" + i; } return normCode(code); };
+    let theo = null;
+    if(master && master.items.some(it => it.qty != null)){ theo = new Map(); master.items.forEach((it, i) => { if(it.qty != null) theo.set("I" + i, {qty: it.qty, cost: it.cost, name: it.name, label: it.ref || it.eans[0] || ""}); }); }
+    const QC = qcAnalyze({lines: L, closed, plan, theo, log: LOG, keyOf, seed: (state.liveCodes || []).join("+")});
     const Z = {};
-    const zget = z => Z[z] = Z[z] || {z, lines: 0, qty: 0, refs: new Set(), devs: new Set(), who: new Set(), t0: null, t1: null, big: 0, man: 0};
+    const zget = z => Z[z] = Z[z] || {z, lines: 0, qty: 0, refs: new Set(), devs: new Set(), who: new Set(), t0: null, t1: null};
     L.forEach(l => { const x = zget(l.zone); x.lines++; x.qty += l.qty || 0; x.refs.add(normCode(l.code)); x.devs.add(l.dev); if(l.who) x.who.add(l.who); const t = Date.parse(l.t);
-      if(!isNaN(t)){ x.t0 = x.t0 == null ? t : Math.min(x.t0, t); x.t1 = x.t1 == null ? t : Math.max(x.t1, t); }
-      if((l.qty || 0) >= (parseInt(state.bigQty, 10) || 50)) x.big++; if(l.src === "manuel") x.man++; });
+      if(!isNaN(t)){ x.t0 = x.t0 == null ? t : Math.min(x.t0, t); x.t1 = x.t1 == null ? t : Math.max(x.t1, t); } });
     plan.forEach(z => zget(z)); Object.keys(open).forEach(z => zget(z)); closed.forEach(z => zget(z));
     const doneQ = Object.values(Z).filter(x => closed.has(x.z) && x.qty).map(x => x.qty).sort((a, b) => a - b), med = doneQ.length ? doneQ[Math.floor(doneQ.length / 2)] : 0;
     Object.values(Z).forEach(x => {
@@ -2195,77 +2370,134 @@ body:not(.control) .ctrlsrc{display:none}
       x.pct = x.status === "done" ? 100 : x.status === "todo" ? 0 : med ? Math.min(95, Math.round(x.qty * 100 / med)) : 50;
       x.dur = x.t0 != null ? (x.t1 - x.t0) : 0;
       x.idle = x.t1 != null ? now - x.t1 : null;
-      x.pph = x.dur > 60000 ? Math.round(x.qty * 3600000 / x.dur) : null;
+      x.pph = x.dur > 5 * 60000 ? Math.round(x.qty * 3600000 / x.dur) : null;
       x.inPlan = !plan.size || plan.has(x.z);
+      const q = QC.zones[x.z]; x.risk = q ? q.lvl : "ok"; x.score = q ? q.score : 0; x.flags = q ? q.flags : [];
     });
-    /* anomalies */
+    /* Terminaux : temps actif réel (pauses de plus de 3 min exclues) */
+    const D = {};
+    L.slice().sort((a, b) => String(a.t).localeCompare(String(b.t))).forEach(l => {
+      const d = D[l.dev] = D[l.dev] || {dev: l.dev, who: l.who, qty: 0, lines: 0, act: 0, last: 0, zones: new Set(), flagged: 0, man: 0};
+      const t = Date.parse(l.t); if(d.last && t - d.last < 180000) d.act += t - d.last;
+      d.last = Math.max(d.last, t); d.qty += l.qty || 0; d.lines++; d.zones.add(l.zone); if(l.who) d.who = l.who; if(l.src === "manuel") d.man++;
+    });
+    L.forEach((l, i) => { if(QC.lineFlags[i] && D[l.dev]) D[l.dev].flagged++; });
+    const T = rows.map(r => {
+      const d = D[r.dev] || {qty: r.qty || 0, lines: r.lines || 0, act: 0, last: Date.parse(r.at) || 0, zones: new Set(), flagged: 0, man: 0};
+      const last = Math.max(d.last || 0, Date.parse(r.at) || 0), idle = now - last;
+      const st = r.finished ? "fin" : idle < 10 * 60000 ? "on" : idle < 3 * 3600000 ? "idle" : "off";
+      return {dev: r.dev, who: r.who || d.who || "Terminal", id: String(r.dev || "").slice(-4).toUpperCase(), st, zone: r.finished ? "" : (r.zone || ""), qty: d.qty, lines: d.lines,
+        zonesN: [...d.zones].filter(z => closed.has(z)).length, pph: d.act > 5 * 60000 ? Math.round(d.qty * 3600000 / d.act) : null, last, idle, flagged: d.flagged, man: d.man};
+    });
+    /* Alertes globales */
     const A = [], add = (lvl, txt, zone) => A.push({lvl, txt, zone});
-    Object.values(Z).forEach(x => {
-      if(x.devs.size > 1) add("high", "Zone " + x.z + " comptée sur " + x.devs.size + " terminaux (" + [...x.who].join(", ") + ") : risque de double comptage.", x.z);
-      if(x.status === "open" && x.idle != null && x.idle > 30 * 60000) add("mid", "Zone " + x.z + " ouverte sans scan depuis " + Math.round(x.idle / 60000) + " min (" + (x.openBy && x.openBy.who || "?") + ").", x.z);
-      if(x.status === "done" && !x.lines) add("mid", "Zone " + x.z + " fermée sans aucun article : zone vide ou oubli ?", x.z);
-      if(x.status === "left") add("mid", "Zone " + x.z + " commencée mais ni fermée ni ouverte (" + x.qty + " articles).", x.z);
-      if(plan.size && !plan.has(x.z) && x.lines) add("low", "Zone " + x.z + " hors du plan de zones.", x.z);
-      if(x.big) add("low", x.big + " ligne" + (x.big > 1 ? "s" : "") + " à quantité élevée en zone " + x.z + " : à vérifier.", x.z);
-      if(x.man) add("low", x.man + " code" + (x.man > 1 ? "s" : "") + " saisi" + (x.man > 1 ? "s" : "") + " à la main en zone " + x.z + ".", x.z);
-      if(med && x.status === "done" && x.qty > med * 4) add("low", "Zone " + x.z + " : " + x.qty + " articles, très au-dessus de la normale (" + med + ") : à contrôler.", x.z);
-    });
-    rows.forEach(r => { if(!r.finished && now - Date.parse(r.at) > 10 * 60000) add("mid", "Terminal " + (r.who || r.dev) + " sans activité depuis " + Math.round((now - Date.parse(r.at)) / 60000) + " min.", ""); });
-    const corr = {}; LOG.forEach(x => { if(/correct|supprim|annul|quantit|recompt|modif/i.test(x.action || "")){ const w = x.who || x.who2 || "?"; corr[w] = (corr[w] || 0) + 1; } });
-    Object.entries(corr).forEach(([w, n]) => { if(n >= 5) add("low", n + " corrections faites par " + w + " : surveiller la qualité.", ""); });
+    QC.gflags.forEach(f => add(f.lvl, f.txt, ""));
+    T.forEach(t => { if(t.st === "idle" && t.zone) add("mid", "Terminal " + t.who + " #" + t.id + " sans scan depuis " + Math.round(t.idle / 60000) + " min, zone " + t.zone + " encore ouverte.", t.zone); });
+    Object.values(Z).forEach(x => { if(x.status === "left") add("mid", "Zone " + x.z + " commencée mais ni fermée ni ouverte (" + x.qty + " articles).", x.z); if(plan.size && !plan.has(x.z) && x.lines) add("low", "Zone " + x.z + " hors du plan de zones.", x.z); });
+    const corr = {}; LOG.forEach(x => { if(/correct|supprim|annul|modif/i.test(x.action || "")){ const w = x.who || x.who2 || "?"; corr[w] = (corr[w] || 0) + 1; } });
+    Object.entries(corr).forEach(([w, n]) => { if(n >= 10) add("low", n + " corrections faites par " + w + " : comptage hésitant ou erreurs fréquentes.", ""); });
     if(master){
-      const unk = new Map(); L.forEach(l => { if(!itemOf(l.code)){ unk.set(normCode(l.code), (unk.get(normCode(l.code)) || 0) + (l.qty || 0)); } });
+      const unk = new Set(); L.forEach(l => { if(!itemOf(l.code)) unk.add(normCode(l.code)); });
       if(unk.size) add("low", unk.size + " code" + (unk.size > 1 ? "s" : "") + " scanné" + (unk.size > 1 ? "s" : "") + " absent" + (unk.size > 1 ? "s" : "") + " du fichier client.", "");
+      const nf = QC.ecarts.filter(e => e.c === 0);
+      if(nf.length) add("mid", nf.length + " référence" + (nf.length > 1 ? "s" : "") + " du stock théorique jamais scannée" + (nf.length > 1 ? "s" : "") + " : étagère oubliée, réserve, ou démarque (voir Écarts).", "");
     }
     const order = {high: 0, mid: 1, low: 2}; A.sort((a, b) => order[a.lvl] - order[b.lvl]);
-    const tq = L.reduce((a, l) => a + (l.qty || 0), 0), refs = new Set(L.map(l => normCode(l.code))).size;
-    const ts = L.map(l => Date.parse(l.t)).filter(x => !isNaN(x)), t0 = ts.length ? Math.min(...ts) : null;
-    const act = rows.filter(r => !r.finished && now - Date.parse(r.at) < 10 * 60000);
+    const tq = L.reduce((a, l) => a + (l.qty || 0), 0), refs = new Set(L.map(l => keyOf(l.code))).size;
+    const ts = L.map(l => Date.parse(l.t)).filter(x => !isNaN(x)), t0 = ts.length ? Math.min(...ts) : null, t1 = ts.length ? Math.max(...ts) : null;
+    const act = T.filter(t => t.st === "on");
     const zs = Object.values(Z).sort((a, b) => a.z.localeCompare(b.z, "fr", {numeric: true}));
     const doneN = zs.filter(x => x.status === "done").length, totalN = plan.size || zs.length;
     const durs = zs.filter(x => x.status === "done" && x.dur > 0).map(x => x.dur), avgDur = durs.length ? durs.reduce((a, b) => a + b, 0) / durs.length : 0;
     const remaining = plan.size ? [...plan].filter(z => !closed.has(z)).length : 0;
     const eta = avgDur && remaining && act.length ? remaining * avgDur / act.length : 0;
-    const recent = L.filter(l => l.t).sort((a, b) => String(b.t).localeCompare(String(a.t))).slice(0, 12);
-    return {now, rows, L, Z: zs, A, tq, refs, t0, act, doneN, totalN, plan, remaining, eta, med, recent, pph: t0 && now > t0 ? Math.round(tq * 3600000 / (now - t0)) : 0};
+    const recent = L.map((l, i) => Object.assign({fl: QC.lineFlags[i] || null}, l)).filter(l => l.t).sort((a, b) => String(b.t).localeCompare(String(a.t))).slice(0, 15);
+    const actSum = Object.values(D).reduce((a, d) => a + d.act, 0), pph = actSum > 5 * 60000 ? Math.round(tq * 3600000 / actSum) : 0;
+    /* Cadence : articles par quart d'heure */
+    const slots = []; if(t0){ const s0 = Math.floor(t0 / 900000) * 900000, s1 = Math.floor(Math.max(t1, Math.min(now, t1 + 3600000)) / 900000) * 900000; for(let s = s0; s <= s1 && slots.length < 96; s += 900000) slots.push({s, q: 0}); L.forEach(l => { const t = Date.parse(l.t), k = Math.floor((t - s0) / 900000); if(slots[k]) slots[k].q += l.qty || 0; }); }
+    return {now, rows, T, L, Z: zs, A, QC, tq, refs, t0, act, doneN, totalN, plan, remaining, eta, med, recent, pph, slots, theo: !!theo};
   }
+  const QC_LBL = {high: "Critique", mid: "À vérifier", low: "Info", ok: "OK"};
+  function qcMarkKey(z){ return (state.liveCodes || []).join("+") + "|" + z; }
   function renderLive(msg){
     const el = $("bwLive"); if(!el) return;
     const M = liveModel(), now = M.now, n = x => Number(x || 0).toLocaleString("fr-FR");
     const ago = t => { const m = Math.round((now - (typeof t === "number" ? t : Date.parse(t))) / 60000); return isNaN(m) ? "?" : m < 1 ? "à l’instant" : m < 60 ? m + " min" : Math.floor(m / 60) + " h " + String(m % 60).padStart(2, "0"); };
     const hm = t => t ? new Date(t).toLocaleTimeString("fr-FR", {hour: "2-digit", minute: "2-digit"}) : "—";
     const ST = {done: ["Faite", "fin"], open: ["En cours", "on"], left: ["Non fermée", "idle"], todo: ["À faire", "todo"]};
-    const f = LIVE.filter, zs = M.Z.filter(x => f === "all" || x.status === f || (f === "anom" && M.A.some(a => a.zone === x.z)));
+    const TST = {on: ["En cours", "on"], idle: ["En pause", "idle"], off: ["Hors ligne", "off"], fin: ["Clôturé", "fin"]};
+    const marks = state.qcMarks = state.qcMarks || {};
+    const f = LIVE.filter, zs = M.Z.filter(x => f === "all" || x.status === f || (f === "anom" && x.score >= 2));
     const cnt = s => M.Z.filter(x => x.status === s).length;
     if(!msg && !(state.liveCodes || []).length) msg = "Aucun inventaire suivi : saisis à gauche le code inventaire affiché en haut des terminaux (ex. « Roger · inventaire 8M657Y »), puis « Suivre ».";
+    const Q = M.QC.queue, qOpen = Q.filter(q => !marks[qcMarkKey(q.z)] || marks[qcMarkKey(q.z)].s === "recount").length;
+    const rel = M.QC.reliability, relCls = rel == null ? "" : rel >= 95 ? "good" : rel >= 85 ? "" : "warn";
+    const crit = Q.filter(q => q.lvl === "high").length;
+    const maxS = Math.max(1, ...M.slots.map(s => s.q));
     el.innerHTML = (msg ? '<p class="bw-msg">'+esc(msg)+'</p>' : '')+
+      '<div class="lv-head"><div><span class="lv-live'+(M.act.length ? ' on' : '')+'"></span><b>'+esc((state.liveCodes || []).join(" · ") || "—")+'</b>'+(M.t0 ? ' <span>· début '+hm(M.t0)+' · mis à jour '+new Date(now).toLocaleTimeString("fr-FR")+'</span>' : '')+'</div>'+
+        '<div class="lv-hb"><button class="btn" id="lvCsv"'+(Q.length ? '' : ' disabled')+'>Exporter la liste de contrôle</button></div></div>'+
       '<div class="lv-kpis lv6">'+
         '<div><b>'+n(M.tq)+'</b><span>articles comptés</span></div>'+
         '<div><b>'+n(M.refs)+'</b><span>références · '+n(M.L.length)+' lignes</span></div>'+
-        '<div><b>'+M.doneN+' / '+M.totalN+'</b><span>zones faites'+(M.plan.size ? ' (plan)' : '')+'</span></div>'+
-        '<div><b>'+M.act.length+' / '+M.rows.length+'</b><span>terminaux actifs</span></div>'+
-        '<div><b>'+(M.pph ? n(M.pph) : "—")+'</b><span>PPH équipe · début '+hm(M.t0)+'</span></div>'+
-        '<div class="'+(M.A.some(a => a.lvl === "high") ? 'warn' : '')+'"><b>'+M.A.length+'</b><span>anomalie'+(M.A.length > 1 ? 's' : '')+'</span></div></div>'+
+        '<div><b>'+M.doneN+' / '+M.totalN+'</b><span>zones faites'+(M.plan.size ? ' (plan)' : '')+(M.totalN ? ' · '+Math.round(M.doneN * 100 / M.totalN)+' %' : '')+'</span></div>'+
+        '<div><b>'+M.act.length+' / '+M.T.length+'</b><span>terminaux actifs</span></div>'+
+        '<div><b>'+(M.pph ? n(M.pph) : "—")+'</b><span>PPH moyen par compteur</span></div>'+
+        '<div class="'+relCls+'"><b>'+(rel == null ? "—" : rel+' %')+'</b><span>fiabilité · '+qOpen+' zone'+(qOpen > 1 ? 's' : '')+' à contrôler'+(crit ? ', dont '+crit+' critique'+(crit > 1 ? 's' : '') : '')+'</span></div></div>'+
       (M.totalN ? '<div class="lv-prog"><div class="lv-bar"><i style="width:'+Math.round(M.doneN * 100 / Math.max(1, M.totalN))+'%"></i></div><span>'+Math.round(M.doneN * 100 / Math.max(1, M.totalN))+' %'+(M.eta ? ' · fin estimée vers '+hm(now + M.eta)+' ('+M.remaining+' zone'+(M.remaining > 1 ? 's' : '')+' restante'+(M.remaining > 1 ? 's' : '')+')' : '')+'</span></div>' : '')+
-      '<div class="lv-grid"><section class="lv-card"><h3>Anomalies à vérifier</h3>'+
-        (M.A.length ? '<ul class="lv-anom">'+M.A.slice(0, 40).map(a => '<li class="'+a.lvl+'">'+esc(a.txt)+'</li>').join("")+'</ul>'+(M.A.length > 40 ? '<p class="bw-tip">… et '+(M.A.length - 40)+' autres.</p>' : '') : '<p class="lv-ok">Aucune anomalie détectée.</p>')+'</section>'+
+      /* File de contrôle */
+      '<section class="lv-card"><div class="lv-ch"><h3>File de contrôle · zones à recompter</h3><span>'+(Q.length ? Q.length+' zone'+(Q.length > 1 ? 's' : '')+', triées par risque' : '')+'</span></div>'+
+        (Q.length ? '<table class="lv-t lv-q"><thead><tr><th>Priorité</th><th>Zone</th><th>Pourquoi</th><th class="r">Articles</th><th>Compté par</th><th>Suivi</th></tr></thead><tbody>'+
+          Q.map(q => { const x = M.Z.find(z => z.z === q.z) || {qty: 0, who: new Set()}, mk = marks[qcMarkKey(q.z)], rs = q.reasons.slice().sort((a, b) => ({high: 0, mid: 1, low: 2})[a.lvl] - ({high: 0, mid: 1, low: 2})[b.lvl]);
+            return '<tr class="'+(mk && mk.s === "ok" ? 'done' : '')+'"><td><span class="lv-p '+(q.kind === "audit" ? 'audit' : q.lvl)+'">'+(q.kind === "audit" ? 'Aléatoire' : QC_LBL[q.lvl])+'</span></td><td><b>'+esc(q.z)+'</b></td>'+
+              '<td><ul class="lv-why">'+rs.slice(0, 3).map(r => '<li class="'+r.lvl+'">'+esc(r.txt)+'</li>').join("")+(rs.length > 3 ? '<li class="more">+ '+(rs.length - 3)+' autre'+(rs.length > 4 ? 's' : '')+'</li>' : '')+'</ul></td>'+
+              '<td class="r">'+n(x.qty)+'</td><td>'+esc([...(x.who || [])].join(", ") || "—")+'</td>'+
+              '<td class="lv-act">'+(mk ? '<span class="lv-mk '+mk.s+'">'+(mk.s === "ok" ? 'Contrôlée OK' : 'Recomptage demandé')+' · '+hm(mk.t)+'</span><button class="lv-lnk" data-qm="'+esc(q.z)+'" data-qs="">Annuler</button>' :
+                '<button class="btn sm" data-qm="'+esc(q.z)+'" data-qs="recount">Recompter</button><button class="btn sm" data-qm="'+esc(q.z)+'" data-qs="ok">Contrôlée OK</button>')+'</td></tr>'; }).join("")+'</tbody></table>'
+        : '<p class="lv-ok">'+(M.L.length ? 'Aucune zone à recompter pour l’instant.' : 'La file se remplira dès les premiers scans.')+'</p>')+'</section>'+
+      '<div class="lv-grid">'+
       '<section class="lv-card"><h3>Terminaux</h3>'+
-        (M.rows.length ? '<table class="lv-t"><thead><tr><th>Terminal</th><th>Statut</th><th>Zone</th><th class="r">Articles</th><th class="r">PPH</th><th>Activité</th></tr></thead><tbody>'+
-          M.rows.slice().sort((a, b) => String(a.who).localeCompare(String(b.who))).map(r => { const idle = now - Date.parse(r.at) > 10 * 60000, st = r.finished ? '<span class="lv-s fin">Clôturé</span>' : idle ? '<span class="lv-s idle">Inactif</span>' : '<span class="lv-s on">En cours</span>';
-            return '<tr><td><b>'+esc(r.who || "Terminal")+'</b></td><td>'+st+'</td><td>'+esc(r.zone || "—")+'</td><td class="r">'+n(r.qty)+'</td><td class="r">'+(r.pph ? Math.round(r.pph) : "—")+'</td><td>il y a '+ago(r.at)+'</td></tr>'; }).join("")+'</tbody></table>' : '<p class="bw-tip">Aucun terminal connecté.</p>')+
+        (M.T.length ? '<table class="lv-t"><thead><tr><th>Terminal</th><th>Statut</th><th>Zone</th><th class="r">Zones</th><th class="r">Articles</th><th class="r">PPH</th><th class="r">Alertes</th><th>Dernier scan</th></tr></thead><tbody>'+
+          M.T.slice().sort((a, b) => ({on: 0, idle: 1, fin: 2, off: 3})[a.st] - ({on: 0, idle: 1, fin: 2, off: 3})[b.st] || String(a.who).localeCompare(String(b.who))).map(t =>
+            '<tr class="'+(t.st === "off" ? 'off' : '')+'"><td><b>'+esc(t.who)+'</b> <small>#'+esc(t.id)+'</small></td><td><span class="lv-s '+TST[t.st][1]+'">'+TST[t.st][0]+'</span></td><td>'+esc(t.zone || "—")+'</td><td class="r">'+t.zonesN+'</td><td class="r">'+n(t.qty)+'</td><td class="r">'+(t.pph ? n(t.pph) : "—")+'</td><td class="r">'+(t.flagged ? '<b class="lv-red">'+t.flagged+'</b>' : '0')+'</td><td>'+(t.last ? 'il y a '+ago(t.last) : "—")+'</td></tr>').join("")+'</tbody></table><p class="bw-tip">PPH = articles par heure de comptage effectif (pauses de plus de 3 min exclues). Alertes = lignes signalées par le contrôle.</p>' : '<p class="bw-tip">Aucun terminal connecté.</p>')+
+      '</section>'+
+      '<section class="lv-card"><h3>Alertes générales</h3>'+
+        (M.A.length ? '<ul class="lv-anom">'+M.A.slice(0, 30).map(a => '<li class="'+a.lvl+'">'+esc(a.txt)+'</li>').join("")+'</ul>' : '<p class="lv-ok">Aucune alerte.</p>')+
+        (M.slots.length > 1 ? '<h3 style="margin-top:14px">Cadence · articles par quart d’heure</h3><div class="lv-cad">'+M.slots.map(s => '<i title="'+hm(s.s)+' : '+n(s.q)+' articles" style="height:'+Math.max(2, Math.round(s.q * 100 / maxS))+'%"></i>').join("")+'</div><div class="lv-cadx"><span>'+hm(M.slots[0].s)+'</span><span>'+hm(M.slots[M.slots.length - 1].s + 900000)+'</span></div>' : '')+
       '</section></div>'+
-      '<section class="lv-card"><h3>Zones</h3><div class="lv-filt">'+[["all","Toutes",M.Z.length],["open","En cours",cnt("open")],["todo","À faire",cnt("todo")],["left","Non fermées",cnt("left")],["done","Faites",cnt("done")],["anom","Avec anomalie",new Set(M.A.filter(a => a.zone).map(a => a.zone)).size]].map(([k, l, c]) => '<button data-lf="'+k+'" class="'+(f === k ? 'on' : '')+'">'+l+' <b>'+c+'</b></button>').join("")+'</div>'+
-        (zs.length ? '<div class="lv-zones">'+zs.map(x => { const s = ST[x.status], an = M.A.some(a => a.zone === x.z);
-          return '<div class="lv-z '+s[1]+(an ? ' anom' : '')+'"><div class="lv-zh"><b>'+esc(x.z)+'</b><span class="lv-s '+s[1]+'">'+s[0]+'</span></div>'+
+      (M.theo ? '<section class="lv-card"><div class="lv-ch"><h3>Écarts avec le stock théorique</h3><span>'+M.QC.ecarts.length+' référence'+(M.QC.ecarts.length > 1 ? 's' : '')+' en écart (seuil : 2 unités et 25 %)</span></div>'+
+        (M.QC.ecarts.length ? '<table class="lv-t"><thead><tr><th>Référence</th><th class="r">Théorique</th><th class="r">Compté</th><th class="r">Écart</th>'+(M.QC.ecarts.some(e => e.val != null) ? '<th class="r">Valeur</th>' : '')+'<th>Zones</th><th>Piste</th></tr></thead><tbody>'+
+          M.QC.ecarts.slice(0, 25).map(e => '<tr><td class="m">'+esc(e.label)+(e.name ? ' <small>'+esc(e.name.slice(0, 40))+'</small>' : '')+'</td><td class="r">'+n(e.th)+'</td><td class="r">'+n(e.c)+'</td><td class="r"><b class="'+(e.d < 0 ? 'lv-red' : 'lv-grn')+'">'+(e.d > 0 ? '+' : '')+n(e.d)+'</b></td>'+(M.QC.ecarts.some(x => x.val != null) ? '<td class="r">'+(e.val != null ? n(Math.round(e.val))+' €' : '—')+'</td>' : '')+'<td>'+esc(e.zones.join(" ") || "—")+'</td><td>'+esc(e.hint || "")+'</td></tr>').join("")+'</tbody></table>'+(M.QC.ecarts.length > 25 ? '<p class="bw-tip">25 plus gros écarts affichés sur '+M.QC.ecarts.length+'. Liste complète dans l’onglet Rapport.</p>' : '') : '<p class="lv-ok">Aucun écart significatif.</p>')+'</section>' : '')+
+      '<section class="lv-card"><h3>Zones</h3><div class="lv-filt">'+[["all","Toutes",M.Z.length],["open","En cours",cnt("open")],["todo","À faire",cnt("todo")],["left","Non fermées",cnt("left")],["done","Faites",cnt("done")],["anom","À contrôler",M.Z.filter(x => x.score >= 2).length]].map(([k, l, c]) => '<button data-lf="'+k+'" class="'+(f === k ? 'on' : '')+'">'+l+' <b>'+c+'</b></button>').join("")+'</div>'+
+        (zs.length ? '<div class="lv-zones">'+zs.map(x => { const s = ST[x.status], mk = marks[qcMarkKey(x.z)];
+          return '<div class="lv-z '+s[1]+(x.score >= 2 && !(mk && mk.s === "ok") ? ' r-'+x.risk : '')+'"><div class="lv-zh"><b>'+esc(x.z)+'</b><span class="lv-s '+s[1]+'">'+s[0]+'</span></div>'+
             '<div class="lv-zbar"><i style="width:'+x.pct+'%"></i></div>'+
             '<div class="lv-zs"><span><b>'+n(x.qty)+'</b> art.</span><span>'+n(x.refs.size)+' réf.</span><span>'+n(x.lines)+' lignes</span></div>'+
-            '<div class="lv-zm">'+(x.who.size ? esc([...x.who].join(", ")) : (x.openBy ? esc(x.openBy.who || "") : "—"))+(x.t0 ? ' · '+hm(x.t0)+'–'+hm(x.t1)+(x.pph ? ' · PPH '+x.pph : '') : '')+(x.status === "open" && x.idle != null ? ' · dernier scan il y a '+ago(x.t1) : '')+(!x.inPlan ? ' · hors plan' : '')+'</div></div>'; }).join("")+'</div>' : '<p class="bw-tip">Aucune zone dans ce filtre.</p>')+
+            '<div class="lv-zm">'+(x.who.size ? esc([...x.who].join(", ")) : (x.openBy ? esc(x.openBy.who || "") : "—"))+(x.t0 ? ' · '+hm(x.t0)+'–'+hm(x.t1)+(x.pph ? ' · PPH '+n(x.pph) : '') : '')+(x.status === "open" && x.idle != null ? ' · dernier scan il y a '+ago(x.t1) : '')+(!x.inPlan ? ' · hors plan' : '')+'</div>'+
+            (x.score >= 2 ? '<div class="lv-zr '+x.risk+'">'+(mk ? (mk.s === "ok" ? '✓ Contrôlée OK' : '↻ Recomptage demandé') : '⚠ '+esc(x.flags[0].txt.slice(0, 70))+(x.flags[0].txt.length > 70 ? '…' : ''))+'</div>' : '')+'</div>'; }).join("")+'</div>' : '<p class="bw-tip">Aucune zone dans ce filtre.</p>')+
         '<p class="bw-tip">Jauge : 100 % = zone fermée ; pour une zone en cours, estimation par rapport à la taille moyenne des zones déjà faites'+(M.med ? ' ('+n(M.med)+' articles)' : '')+'.</p></section>'+
-      '<section class="lv-card"><h3>Derniers scans</h3>'+(M.recent.length ? '<table class="lv-t"><thead><tr><th>Heure</th><th>Terminal</th><th>Zone</th><th>Code</th><th class="r">Qté</th></tr></thead><tbody>'+
-        M.recent.map(l => '<tr><td>'+hm(Date.parse(l.t))+'</td><td>'+esc(l.who || "")+'</td><td>'+esc(l.zone)+'</td><td class="m">'+esc(l.code)+(master && itemOf(l.code) ? ' <small>'+esc(nameOf(l.code).slice(0, 40))+'</small>' : '')+'</td><td class="r">'+n(l.qty)+'</td></tr>').join("")+'</tbody></table>' : '<p class="bw-tip">Aucun scan pour l’instant.</p>')+'</section>'+
-      '<p class="bw-tip">Mise à jour en direct (équipe) ; actualisation complète toutes les 30 s. '+(master ? 'Fichier client chargé : les codes inconnus sont signalés.' : 'Charge le stock théorique dans l’onglet Rapport pour détecter les codes inconnus.')+'</p>';
+      '<section class="lv-card"><h3>Derniers scans</h3>'+(M.recent.length ? '<table class="lv-t"><thead><tr><th>Heure</th><th>Terminal</th><th>Zone</th><th>Code</th><th class="r">Qté</th><th>Contrôle</th></tr></thead><tbody>'+
+        M.recent.map(l => '<tr class="'+(l.fl ? 'fl' : '')+'"><td>'+new Date(Date.parse(l.t)).toLocaleTimeString("fr-FR")+'</td><td>'+esc(l.who || "")+' <small>#'+esc(String(l.dev || "").slice(-4).toUpperCase())+'</small></td><td>'+esc(l.zone)+'</td><td class="m">'+esc(l.code)+(master && itemOf(l.code) ? ' <small>'+esc(nameOf(l.code).slice(0, 40))+'</small>' : '')+'</td><td class="r">'+n(l.qty)+'</td><td>'+(l.fl ? '<span class="lv-p mid">'+esc(QC_CODES[l.fl[0]] || l.fl[0])+'</span>' : (l.src === "manuel" ? '<small>saisi à la main</small>' : ''))+'</td></tr>').join("")+'</tbody></table>' : '<p class="bw-tip">Aucun scan pour l’instant.</p>')+'</section>'+
+      '<details class="lv-card lv-help"><summary>Comment le contrôle détecte les erreurs de comptage</summary>'+
+        '<ul><li><b>Saisie aberrante</b> : quantité tapée très au-dessus du stock théorique ou des autres comptages de la référence (zéro en trop, touche doublée).</li>'+
+        '<li><b>Zone comptée deux fois</b> : deux passages séparés dans la même zone avec les mêmes références ; les quantités s’additionnent.</li>'+
+        '<li><b>Double bip / rafale</b> : même article scanné beaucoup plus vite que le rythme habituel du compteur.</li>'+
+        '<li><b>Quantités arrondies</b> : grosses quantités presque toutes multiples de 5, signe d’un comptage estimé.</li>'+
+        '<li><b>Zone sautée</b> : numéro absent entre deux zones comptées, ou zone du plan non faite.</li>'+
+        '<li><b>Écarts</b> : avec le stock théorique, chaque référence en écart ; une référence jamais scannée signale souvent une étagère oubliée.</li>'+
+        '<li><b>Contrôle aléatoire</b> : 5 % des zones sans alerte sont proposées au recomptage, pour mesurer la fiabilité réelle.</li></ul>'+
+        '<p>Limites : une petite erreur (±1 ou 2) ou une étagère oubliée ne se voit pas sans stock théorique. Charge le fichier client dans l’onglet Rapport pour un contrôle complet.</p></details>'+
+      '<p class="bw-tip">Mise à jour en direct ; actualisation complète toutes les 30 s.</p>';
     el.querySelectorAll("[data-lf]").forEach(b => b.onclick = () => { LIVE.filter = b.dataset.lf; renderLive(); });
+    el.querySelectorAll("[data-qm]").forEach(b => b.onclick = () => { const k = qcMarkKey(b.dataset.qm); if(b.dataset.qs) marks[k] = {s: b.dataset.qs, t: Date.now()}; else delete marks[k]; save(); renderLive(); });
+    if($("lvCsv")) $("lvCsv").onclick = () => {
+      const rows = [["Zone", "Priorité", "Motifs", "Articles", "Compté par", "Suivi"]].concat(Q.map(q => { const x = M.Z.find(z => z.z === q.z) || {qty: 0, who: new Set()}, mk = marks[qcMarkKey(q.z)];
+        return [q.z, q.kind === "audit" ? "Aléatoire" : QC_LBL[q.lvl], q.reasons.map(r => r.txt).join(" | "), x.qty, [...(x.who || [])].join(", "), mk ? (mk.s === "ok" ? "Contrôlée OK" : "Recomptage demandé") : "À faire"]; }));
+      const csv = "﻿" + rows.map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(";")).join("\r\n");
+      const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], {type: "text/csv"})); a.download = "controle-" + (state.liveCodes || []).join("-") + ".csv"; a.click();
+    };
   }
+  const QC_CODES = {saisie: "Saisie aberrante", doublon: "Double bip", rafale: "Rafale", double: "Zone en double", arrondi: "Arrondi", manuel: "Saisi main", ecart: "Écart", leger: "Zone légère", corr: "Corrections"};
   /* ===== Scanner Zebra : guide de réglage ===== */
   function scannerSheet(){
     openSheet('<h2>Scanner et terminal</h2>'+
@@ -2661,7 +2893,7 @@ body:not(.control) .ctrlsrc{display:none}
       '<div class="msec">Fin de mission</div>'+
       row("xFin", "lock", state.finished ? "Rouvrir la mission" : "Clôturer la mission", state.finished ? "" : "Bloque les scans", "red")+
       row("xNew", "add", "Nouvelle mission", "La mission actuelle est archivée", "red")+
-      '<p class="mver">EXASIO · Spécialiste d’inventaire<br>Version 99 du 03/12/2026</p>');
+      '<p class="mver">EXASIO · Spécialiste d’inventaire<br>Version 100 du 03/12/2026</p>');
     const keep = () => { state.check = $("mck").checked; state.autoBackup = $("mab").checked; state.bigQty = Math.max(2, parseInt($("mbq").value,10) || 50); state.confirm = $("mv").checked; state.hold = $("mhold").checked; state.keySound = $("mks").checked; state.mission = $("mn").value.trim(); state.prefix = ($("mp").value.trim() || "Z").toUpperCase(); save(); render(); };
     $("xNo").onclick = () => { keep(); closeSheet(); };
     $("xB").onclick = () => { beep(true); setTimeout(() => beep(true, "zone"), 500); setTimeout(() => beep(false), 1100); };
