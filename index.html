@@ -114,7 +114,7 @@ body.control .ctrlbar{display:block}
 .flash .fsep{opacity:.5;margin:0 3px;font-weight:700}
 .flash .qn{display:inline-block;min-width:1.3em;text-align:center;background:var(--ok);color:#fff;border-radius:8px;padding:1px 10px;margin-left:6px;font-weight:800;font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-size:1.05em}
 .flash.bad .qn{background:var(--bad)}
-.flash .fsrc{font-size:12px;opacity:.65;margin-left:7px;font-weight:600}
+.flash .fsrc{font-size:12px;opacity:.85;margin-left:7px;font-weight:600}
 /* Résultat de vérification (mode contrôle) */
 .flash.vres{padding:8px 10px;gap:10px;flex-wrap:wrap;color:var(--ink)}
 .vres .vico{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:800;font-size:17px;background:var(--ok)}
@@ -161,7 +161,7 @@ body.nohold .actions .hold small{display:none}
 /* Mode cumul : seulement 1, 2, 3, grandes touches bien séparées */
 .pad.cumul{grid-template-columns:1.3fr .5fr 1.3fr 1.15fr;column-gap:12px}
 .pad.cumul button.num:not([data-k="2"]):not([data-k="3"]),.pad.cumul button.op[data-k="*"]{display:none}
-.pad.cumul button.num[data-k="1"],.pad.cumul button.num[data-k="2"],.pad.cumul button.num[data-k="3"]{grid-row:1/span 3;height:auto;min-height:150px;font-size:56px;font-weight:700;border-width:2px}
+.pad.cumul button.num[data-k="1"],.pad.cumul button.num[data-k="2"],.pad.cumul button.num[data-k="3"]{grid-row:1/span 3;height:auto;min-height:0;font-size:56px;font-weight:700;border-width:2px}
 .pad.cumul button.num[data-k="1"]{grid-column:1;background:#eef1f4;border-color:#9aa4ae;color:#33404d}
 .pad.cumul button.num[data-k="2"]{grid-column:2;background:#e6f0fb;border-color:#5b8fd1;color:#174a8c}
 .pad.cumul button.num[data-k="2"]{grid-column:1!important}
@@ -419,6 +419,17 @@ body.listfull .padshow{display:block}
 .qty .lbl{flex:1}
 body.listfull .pad,body.listfull .qty,body.listfull #pend{display:none!important}
 body.listfull .list{flex:1 1 auto;min-height:0}
+/* v93 : petits écrans (Zebra ~570 px utiles) : le pavé ne doit jamais être recouvert */
+@media (max-height:680px){
+  .list{min-height:58px;flex:1.6 1 0}
+  .pad{grid-template-rows:repeat(4,minmax(34px,1fr))}
+  .pad button{font-size:25px}
+  .actions button{padding:5px 3px;font-size:12px}
+  .actions .hold small{font-size:9px}
+  .pad.cumul button.num[data-k="2"],.pad.cumul button.num[data-k="3"]{font-size:44px}
+  .logon .lbrand{padding:10px 14px 8px}
+  .logon .lbrand img{width:min(62%,240px)}
+}
 /* Saisie manuelle */
 .manual{gap:4px}
 .manual input{border:1px solid var(--line);border-radius:0;font-size:18px;padding:8px 10px;box-shadow:none}
@@ -443,7 +454,7 @@ body.listfull .list{flex:1 1 auto;min-height:0}
 /* Actions */
 .actions{gap:4px}
 .actions button{border-radius:0;border:1px solid var(--line);background:var(--surface2);box-shadow:none;font-size:13px;font-weight:500;text-transform:none;letter-spacing:0;padding:8px 3px}
-.actions .hold small{font-size:10px;font-weight:400;opacity:.6;text-transform:none}
+.actions .hold small{font-size:10px;font-weight:500;opacity:.8;text-transform:none}
 #closeZoneBtn{background:var(--surface2)!important;color:var(--ink)!important;border:1px solid var(--line)!important;font-weight:700}
 .hold::after{background:rgba(47,58,74,.22)}
 /* Feuilles et boutons */
@@ -869,7 +880,7 @@ body:not(.control) .ctrlsrc{display:none}
     if(state.finished){
       list.innerHTML = '<div class="emptymsg">Mission clôturée le ' + new Date(state.finished).toLocaleString("fr-FR") + ' : ' + fmtLines(state.lines.length) + ', ' + fmtQty(sum(state.lines)) + '. Les scans sont bloqués.<br><br>Menu : exporter, voir les écarts, rouvrir la mission ou en commencer une nouvelle.</div>';
     } else if(!z){
-      list.innerHTML = '<div class="emptymsg">Scanne l’étiquette de zone (par exemple ' + esc((state.prefix||"Z")+"001") + ') ou touche « Zones » pour en ouvrir une.</div>';
+      list.innerHTML = '<div class="emptymsg">Aucune zone ouverte. Exemple d’étiquette : ' + esc((state.prefix||"Z")+"001") + '. Tu peux aussi toucher « Zones ».</div>';
     } else if(!zl.length){
       list.innerHTML = "";
     } else {
@@ -1188,6 +1199,7 @@ body:not(.control) .ctrlsrc{display:none}
     if(/^\d$/.test(k)) keyTone(k);
     if(k === "V"){ if(cam.pending) camValidate(); else validateQty(); focusScan(); return; }
     if(k === "S"){
+      if((cam.pending ? qtyBuf : editBuf) !== ""){ beep(false); flash("Valide (OK) ou efface d’abord la quantité en cours avant de changer de mode.", "bad"); renderQty(); focusScan(); return; }
       state.cumul = !state.cumul; save(); renderQty(); focusScan();
       flash(state.cumul ? "Cumul activé : le scan compte 1 ; pour plus, tape 2 et 3 (chaque appui ajoute sa valeur) jusqu’au total, puis OK." : "Cumul désactivé : les touches tapent un nombre.", "");
       return;
@@ -2551,7 +2563,7 @@ body:not(.control) .ctrlsrc{display:none}
       '<div class="msec">Fin de mission</div>'+
       row("xFin", "lock", state.finished ? "Rouvrir la mission" : "Clôturer la mission", state.finished ? "" : "Bloque les scans", "red")+
       row("xNew", "add", "Nouvelle mission", "La mission actuelle est archivée", "red")+
-      '<p class="mver">EXASIO · Spécialiste d’inventaire<br>Version 92 du 25/11/2026</p>');
+      '<p class="mver">EXASIO · Spécialiste d’inventaire<br>Version 93 du 03/12/2026</p>');
     const keep = () => { state.check = $("mck").checked; state.autoBackup = $("mab").checked; state.bigQty = Math.max(2, parseInt($("mbq").value,10) || 50); state.confirm = $("mv").checked; state.hold = $("mhold").checked; state.keySound = $("mks").checked; state.mission = $("mn").value.trim(); state.prefix = ($("mp").value.trim() || "Z").toUpperCase(); save(); render(); };
     $("xNo").onclick = () => { keep(); closeSheet(); };
     $("xB").onclick = () => { beep(true); setTimeout(() => beep(true, "zone"), 500); setTimeout(() => beep(false), 1100); };
