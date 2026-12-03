@@ -1891,11 +1891,16 @@ body:not(.control) .ctrlsrc{display:none}
     $("bwInfo").onclick = () => infoSheet(false);
     $("bwSig").onclick = () => sigSheet(); $("bwPlan").onclick = () => planSheet(); $("bwLbl").onclick = () => labelsSheet();
     $("bwTR").onclick = () => { bwTab = "rep"; liveStop(); renderBureau(); };
-    $("bwTL").onclick = () => { bwTab = "live"; renderBureau(); liveStart(); };
+    $("bwTL").onclick = () => {
+      bwTab = "live";
+      /* Reprend automatiquement l’inventaire chargé (onglet Rapport ou Fichiers) */
+      if(!(state.liveCodes || []).length){ const inv = (state.srcCodes || []).filter(c => c[0] !== "K"); if(inv.length){ state.liveCodes = inv; save(); } }
+      renderBureau(); liveStart();
+    };
     $("bwTF").onclick = () => { bwTab = "files"; liveStop(); renderBureau(); };
     if(bwTab === "files"){ bureauFilesBind(); return; }
     if(bwTab === "live"){
-      const addLive = () => { const c = $("lvCode").value.trim().toUpperCase(); if(!/^[A-Z0-9]{6}$/.test(c)){ flash("Code de 6 caractères.", "bad"); return; } state.liveCodes = [...new Set((state.liveCodes || []).concat(c))]; save(); renderBureau(); liveStart(); };
+      const addLive = () => { const c = $("lvCode").value.trim().toUpperCase().replace(/[^A-Z0-9]/g, ""); if(!/^[A-Z0-9]{6}$/.test(c)){ flash("Code de 6 caractères.", "bad"); return; } if(c[0] === "K"){ flash("K… est un code de sauvegarde de terminal : il s’ouvre dans l’onglet Rapport. Ici, saisis le code inventaire affiché en haut des terminaux.", "bad"); return; } state.liveCodes = [...new Set((state.liveCodes || []).concat(c))]; save(); renderBureau(); liveStart(); };
       $("lvAdd").onclick = addLive; $("lvCode").addEventListener("keydown", e => { if(e.key === "Enter") addLive(); });
       $("bureau").querySelectorAll("[data-lrm]").forEach(b => b.onclick = () => { state.liveCodes = (state.liveCodes || []).filter(c => c !== b.dataset.lrm); save(); renderBureau(); liveStart(); });
       renderLive(); return;
@@ -2232,6 +2237,7 @@ body:not(.control) .ctrlsrc{display:none}
     const ST = {done: ["Faite", "fin"], open: ["En cours", "on"], left: ["Non fermée", "idle"], todo: ["À faire", "todo"]};
     const f = LIVE.filter, zs = M.Z.filter(x => f === "all" || x.status === f || (f === "anom" && M.A.some(a => a.zone === x.z)));
     const cnt = s => M.Z.filter(x => x.status === s).length;
+    if(!msg && !(state.liveCodes || []).length) msg = "Aucun inventaire suivi : saisis à gauche le code inventaire affiché en haut des terminaux (ex. « Roger · inventaire 8M657Y »), puis « Suivre ».";
     el.innerHTML = (msg ? '<p class="bw-msg">'+esc(msg)+'</p>' : '')+
       '<div class="lv-kpis lv6">'+
         '<div><b>'+n(M.tq)+'</b><span>articles comptés</span></div>'+
@@ -2655,7 +2661,7 @@ body:not(.control) .ctrlsrc{display:none}
       '<div class="msec">Fin de mission</div>'+
       row("xFin", "lock", state.finished ? "Rouvrir la mission" : "Clôturer la mission", state.finished ? "" : "Bloque les scans", "red")+
       row("xNew", "add", "Nouvelle mission", "La mission actuelle est archivée", "red")+
-      '<p class="mver">EXASIO · Spécialiste d’inventaire<br>Version 98 du 03/12/2026</p>');
+      '<p class="mver">EXASIO · Spécialiste d’inventaire<br>Version 99 du 03/12/2026</p>');
     const keep = () => { state.check = $("mck").checked; state.autoBackup = $("mab").checked; state.bigQty = Math.max(2, parseInt($("mbq").value,10) || 50); state.confirm = $("mv").checked; state.hold = $("mhold").checked; state.keySound = $("mks").checked; state.mission = $("mn").value.trim(); state.prefix = ($("mp").value.trim() || "Z").toUpperCase(); save(); render(); };
     $("xNo").onclick = () => { keep(); closeSheet(); };
     $("xB").onclick = () => { beep(true); setTimeout(() => beep(true, "zone"), 500); setTimeout(() => beep(false), 1100); };
