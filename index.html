@@ -577,6 +577,18 @@ body.bureau .bureau-ui{display:grid;grid-template-columns:360px 1fr;min-height:1
 .bw-prev{background:#fff;max-width:210mm;margin:0 auto;padding:14mm 12mm;box-shadow:0 2px 14px rgba(0,0,0,.12);min-height:297mm;box-sizing:border-box}
 .bw-prev .rp[contenteditable]:focus{outline:2px dashed #C9A24A;outline-offset:6px}
 .bw-empty{color:#777;text-align:center;padding-top:120px}
+/* v95 : onglet Fichiers du poste bureau */
+.bw-files{max-width:980px;margin:0 auto;display:flex;flex-direction:column;gap:18px}
+.bw-card{background:#fff;border:1px solid #dfe4e7;border-top:3px solid #0A1628;padding:18px 20px}
+.bw-card h3{margin:0 0 4px;font-size:17px;color:#0A1628}
+.bw-card p{margin:0 0 12px;color:#555;font-size:14px}
+.bw-card .btnrow{display:flex;flex-wrap:wrap;gap:8px}
+.bw-hist{width:100%;border-collapse:collapse;font-size:14px}
+.bw-hist th{text-align:left;font-size:12px;color:#666;font-weight:600;border-bottom:2px solid #0A1628;padding:6px 8px}
+.bw-hist td{border-bottom:1px solid #e6e9eb;padding:8px;vertical-align:middle}
+.bw-hist td.c{font-weight:700;font-family:ui-monospace,monospace;letter-spacing:.04em}
+.bw-hist .btn{padding:6px 12px;font-size:13px}
+.bw-card .btn:disabled{opacity:.35;cursor:not-allowed}
 @media (max-width:900px){ body.bureau .bureau-ui{grid-template-columns:1fr} .bw-side{position:static;height:auto} }
 .bw-src{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
 .bw-src li{display:flex;align-items:center;gap:8px;border:1px solid #d5dde0;padding:6px 8px;font-size:13px}
@@ -1786,8 +1798,43 @@ body:not(.control) .ctrlsrc{display:none}
       state.srcCodes = (state.srcCodes || []).concat(code); state.srcInfo = state.srcInfo || {};
       state.srcInfo[code] = {kind: src.kind, n: src.lines.length, q: src.lines.reduce((a, l) => a + l.qty, 0), at: src.at};
       state.srcDevices = new Set(state.lines.map(l => l.device || "local")).size;
+      bwHistAdd(code, src.kind, state.mission || (src.meta && src.meta.mission) || "", src.lines.length, src.lines.reduce((a, l) => a + l.qty, 0));
       loadMaster(); save(); renderBureau(); flash(code + " chargé.", "ok");
     }catch(e){ renderBureau("Chargement impossible : " + errMsg(e)); }
+  }
+  /* v95 : onglet Fichiers — historique des inventaires ouverts sur ce PC, exports, étiquettes */
+  const BW_HIST = "comptage-bureau-hist";
+  function bwHist(){ try{ return JSON.parse(localStorage.getItem(BW_HIST) || "[]"); }catch(e){ return []; } }
+  function bwHistAdd(code, kind, mission, n, q){
+    const h = bwHist().filter(x => x.code !== code);
+    h.unshift({code, kind, mission, n, q, at: new Date().toISOString()});
+    try{ localStorage.setItem(BW_HIST, JSON.stringify(h.slice(0, 60))); }catch(e){}
+  }
+  function bureauFilesHTML(){
+    const has = state.lines.length, h = bwHist();
+    return '<div class="bw-files">'+
+      '<div class="bw-card"><h3>Inventaire ouvert</h3>'+
+        (has ? '<p><b>'+esc(state.mission || "Mission sans nom")+'</b> · '+(state.srcCodes || []).map(esc).join(" + ")+' · '+state.lines.length+' lignes · '+sum(state.lines)+' articles</p>'
+             : '<p>Aucun inventaire ouvert. Ouvre-en un ci-dessous, ou saisis son code dans l’onglet Rapport.</p>')+
+        '<div class="btnrow"><button class="btn primary" id="bfX"'+(has ? '' : ' disabled')+'>Exporter Excel</button><button class="btn" id="bfC"'+(has ? '' : ' disabled')+'>Exporter CSV</button><button class="btn" id="bfR"'+(has ? '' : ' disabled')+'>Voir le rapport</button></div></div>'+
+      '<div class="bw-card"><h3>Retrouver une sauvegarde</h3><p>Saisis un <b>code inventaire</b> (donné à la création de l’inventaire) ou le <b>code de sauvegarde d’un terminal</b> (commence par K, visible dans Menu › Sauvegarde de secours).</p>'+
+        '<div class="bw-row"><input id="bfCode" placeholder="Code inventaire ou KXXXXX" maxlength="6"><button class="btn primary" id="bfOpen">Ouvrir</button></div></div>'+
+      '<div class="bw-card"><h3>Inventaires ouverts sur ce PC</h3>'+
+        (h.length ? '<p>Les données restent sur le serveur : clique sur « Ouvrir » pour les recharger, puis exporte-les.</p><table class="bw-hist"><thead><tr><th>Code</th><th>Mission</th><th>Type</th><th>Lignes</th><th>Articles</th><th>Ouvert le</th><th></th></tr></thead><tbody>'+
+          h.map(x => '<tr><td class="c">'+esc(x.code)+'</td><td>'+esc(x.mission || "—")+'</td><td>'+(x.kind === "terminal" ? "Sauvegarde terminal" : "Inventaire")+'</td><td>'+(x.n || 0)+'</td><td>'+(x.q || 0)+'</td><td>'+new Date(x.at).toLocaleString("fr-FR", {day:"2-digit", month:"2-digit", year:"2-digit", hour:"2-digit", minute:"2-digit"})+'</td><td><button class="btn" data-bfo="'+esc(x.code)+'">Ouvrir</button></td></tr>').join("")+'</tbody></table>'
+          : '<p>Aucun pour l’instant. Chaque inventaire que tu ouvres sur ce PC apparaîtra ici.</p>')+'</div>'+
+      '<div class="bw-card"><h3>Impressions</h3><p>Étiquettes de zones à coller en magasin (rouleaux Brother ou planche A4) et plan des zones.</p>'+
+        '<div class="btnrow"><button class="btn primary" id="bfLbl">Imprimer les étiquettes de zones</button><button class="btn" id="bfPlan">Plan de zones</button></div></div>'+
+    '</div>';
+  }
+  function bureauFilesBind(){
+    const open = c => { bwTab = "rep"; bureauLoad(c, false); };
+    $("bfCode").addEventListener("keydown", e => { e.stopPropagation(); if(e.key === "Enter") open($("bfCode").value); });
+    $("bfOpen").onclick = () => open($("bfCode").value);
+    $("bureau").querySelectorAll("[data-bfo]").forEach(b => b.onclick = () => open(b.dataset.bfo));
+    $("bfX").onclick = () => exportXlsx(); $("bfC").onclick = () => exportCsv();
+    $("bfR").onclick = () => { bwTab = "rep"; renderBureau(); };
+    $("bfLbl").onclick = () => labelsSheet(); $("bfPlan").onclick = () => planSheet();
   }
   function bureauRemove(code){
     state.lines = state.lines.filter(l => l.srcCode !== code);
@@ -1806,11 +1853,12 @@ body:not(.control) .ctrlsrc{display:none}
     if(!BUREAU) return;
     const has = state.lines.length, C = state.company || {};
     $("bureau").innerHTML =
-      '<aside class="bw-side"><div class="bw-brand"><b>'+(bwTab === "live" ? 'Suivi en direct' : 'Rapport d’inventaire')+'</b><span>Poste bureau</span></div>'+
-      '<div class="bw-tabs"><button class="'+(bwTab !== "live" ? 'on' : '')+'" id="bwTR">Rapport</button><button class="'+(bwTab === "live" ? 'on' : '')+'" id="bwTL">Suivi en direct</button></div>'+
+      '<aside class="bw-side"><div class="bw-brand"><b>'+(bwTab === "live" ? 'Suivi en direct' : bwTab === "files" ? 'Fichiers' : 'Rapport d’inventaire')+'</b><span>Poste bureau</span></div>'+
+      '<div class="bw-tabs"><button class="'+(bwTab === "rep" ? 'on' : '')+'" id="bwTR">Rapport</button><button class="'+(bwTab === "live" ? 'on' : '')+'" id="bwTL">Suivi en direct</button><button class="'+(bwTab === "files" ? 'on' : '')+'" id="bwTF">Fichiers</button></div>'+
+      (bwTab === "files" ? '<section><h3>Fichiers et étiquettes</h3><p>Retrouve les inventaires sauvegardés, exporte-les en Excel ou CSV et imprime les étiquettes de zones.</p></section>' : '')+
       (bwTab === "live" ? '<section><h3>Terminaux suivis</h3><p>Code inventaire de la mission en cours.</p><div class="bw-row"><input id="lvCode" placeholder="Code inventaire" maxlength="6"><button class="btn primary" id="lvAdd">Suivre</button></div>'+
         ((state.liveCodes || []).length ? '<ul class="bw-src">'+state.liveCodes.map(c => '<li><span><b>'+esc(c)+'</b></span><button class="bw-x" data-lrm="'+esc(c)+'">✕</button></li>').join("")+'</ul>' : '')+'</section>' : '')+
-      (bwTab === "live" ? '<div hidden>' : '<div>')+'<section><h3>1. Données du comptage</h3><p>Saisis le <b>code inventaire</b> : tous les terminaux de la mission sont chargés, avec les informations et signatures saisies sur le terminal.</p><p hidden>e d’équipe. Le rapport additionne tout.</p>'+
+      (bwTab !== "rep" ? '<div hidden>' : '<div>')+'<section><h3>1. Données du comptage</h3><p>Saisis le <b>code inventaire</b> : tous les terminaux de la mission sont chargés, avec les informations et signatures saisies sur le terminal.</p><p hidden>e d’équipe. Le rapport additionne tout.</p>'+
         '<div class="bw-row"><input id="bwCode" placeholder="Code inventaire" maxlength="6"><button class="btn primary" id="bwLoad">'+(has ? 'Ajouter' : 'Charger')+'</button></div>'+
         (msg ? '<p class="bw-msg">'+esc(msg)+'</p>' : '')+
         ((state.srcCodes || []).length ? '<ul class="bw-src">'+state.srcCodes.map(c => { const x = (state.srcInfo || {})[c] || {};
@@ -1831,7 +1879,8 @@ body:not(.control) .ctrlsrc{display:none}
         '<button class="btn" id="bwDl"'+(has ? '' : ' disabled')+'>Télécharger le rapport (HTML)</button>'+
         '<button class="btn" id="bwRef"'+(has ? '' : ' disabled')+'>Actualiser l’aperçu</button>'+
         '<p class="bw-tip">Tu peux cliquer dans l’aperçu pour retoucher un texte avant d’imprimer. « Actualiser » efface ces retouches.</p></section></div></aside>'+
-      (bwTab === "live" ? '<main class="bw-main"><div id="bwLive" class="bw-live"></div></main>' :
+      (bwTab === "files" ? '<main class="bw-main">'+bureauFilesHTML()+'</main>' :
+      bwTab === "live" ? '<main class="bw-main"><div id="bwLive" class="bw-live"></div></main>' :
       '<main class="bw-main"><div id="bwPrev" class="bw-prev">'+(has ? '' : '<div class="bw-empty">Charge une mission pour voir l’aperçu du rapport.</div>')+'</div></main>');
     $("bureau").querySelectorAll("input,textarea").forEach(x => x.addEventListener("keydown", e => e.stopPropagation()));
     $("bwCode").addEventListener("keydown", e => { if(e.key === "Enter") bureauLoad($("bwCode").value, has); });
@@ -1844,6 +1893,8 @@ body:not(.control) .ctrlsrc{display:none}
     $("bwSig").onclick = () => sigSheet(); $("bwPlan").onclick = () => planSheet(); $("bwLbl").onclick = () => labelsSheet();
     $("bwTR").onclick = () => { bwTab = "rep"; liveStop(); renderBureau(); };
     $("bwTL").onclick = () => { bwTab = "live"; renderBureau(); liveStart(); };
+    $("bwTF").onclick = () => { bwTab = "files"; liveStop(); renderBureau(); };
+    if(bwTab === "files"){ bureauFilesBind(); return; }
     if(bwTab === "live"){
       const addLive = () => { const c = $("lvCode").value.trim().toUpperCase(); if(!/^[A-Z0-9]{6}$/.test(c)){ flash("Code de 6 caractères.", "bad"); return; } state.liveCodes = [...new Set((state.liveCodes || []).concat(c))]; save(); renderBureau(); liveStart(); };
       $("lvAdd").onclick = addLive; $("lvCode").addEventListener("keydown", e => { if(e.key === "Enter") addLive(); });
@@ -2565,7 +2616,7 @@ body:not(.control) .ctrlsrc{display:none}
       '<div class="msec">Fin de mission</div>'+
       row("xFin", "lock", state.finished ? "Rouvrir la mission" : "Clôturer la mission", state.finished ? "" : "Bloque les scans", "red")+
       row("xNew", "add", "Nouvelle mission", "La mission actuelle est archivée", "red")+
-      '<p class="mver">EXASIO · Spécialiste d’inventaire<br>Version 94 du 03/12/2026</p>');
+      '<p class="mver">EXASIO · Spécialiste d’inventaire<br>Version 95 du 03/12/2026</p>');
     const keep = () => { state.check = $("mck").checked; state.autoBackup = $("mab").checked; state.bigQty = Math.max(2, parseInt($("mbq").value,10) || 50); state.confirm = $("mv").checked; state.hold = $("mhold").checked; state.keySound = $("mks").checked; state.mission = $("mn").value.trim(); state.prefix = ($("mp").value.trim() || "Z").toUpperCase(); save(); render(); };
     $("xNo").onclick = () => { keep(); closeSheet(); };
     $("xB").onclick = () => { beep(true); setTimeout(() => beep(true, "zone"), 500); setTimeout(() => beep(false), 1100); };
