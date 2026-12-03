@@ -1363,8 +1363,7 @@ body:not(.control) .ctrlsrc{display:none}
       const keepCurrent = state.lines.length && !state.finished;
       if(!navigator.onLine){ if(keepCurrent){ flash("Hors ligne : connecté sans code inventaire. Crée le code dès que le réseau revient (log off puis log on).", "bad"); return true; } return err("Pas de réseau : impossible de créer un inventaire."); }
       await fbInit();
-      let tries = 0; do{ code = genCode(); tries++; }while((code[0] === "K" || (await mref(code).get({source:"server"})).exists) && tries < 12);
-      await mref(code).set({name: state.mission || "Inventaire", createdAt: new Date().toISOString(), createdBy: fbUser.uid});
+      code = await reserveCode(state.mission || "Inventaire");
       if(!keepCurrent){ if(state.lines.length) archiveCurrent(); const keepS = settingsOf(state); state = Object.assign(blank(), keepS); loadMaster(); }
       state.team = {code, joinedAt: new Date().toISOString()}; state.sync = {lines:{}, zones:{}, logN:0}; lastErr = ""; lastDevW = 0;
       save(); startListeners(); runSync();
@@ -2616,7 +2615,7 @@ body:not(.control) .ctrlsrc{display:none}
       '<div class="msec">Fin de mission</div>'+
       row("xFin", "lock", state.finished ? "Rouvrir la mission" : "Clôturer la mission", state.finished ? "" : "Bloque les scans", "red")+
       row("xNew", "add", "Nouvelle mission", "La mission actuelle est archivée", "red")+
-      '<p class="mver">EXASIO · Spécialiste d’inventaire<br>Version 95 du 03/12/2026</p>');
+      '<p class="mver">EXASIO · Spécialiste d’inventaire<br>Version 96 du 03/12/2026</p>');
     const keep = () => { state.check = $("mck").checked; state.autoBackup = $("mab").checked; state.bigQty = Math.max(2, parseInt($("mbq").value,10) || 50); state.confirm = $("mv").checked; state.hold = $("mhold").checked; state.keySound = $("mks").checked; state.mission = $("mn").value.trim(); state.prefix = ($("mp").value.trim() || "Z").toUpperCase(); save(); render(); };
     $("xNo").onclick = () => { keep(); closeSheet(); };
     $("xB").onclick = () => { beep(true); setTimeout(() => beep(true, "zone"), 500); setTimeout(() => beep(false), 1100); };
@@ -3196,14 +3195,40 @@ body:not(.control) .ctrlsrc{display:none}
     el.className = "team " + cls;
     el.innerHTML = '<b class="num">Équipe ' + esc(state.team.code) + '</b> · ' + t.devs + ' app. · <span class="num">' + t.q + '</span> art. · ' + esc(st);
   }
+  /* Codes inventaire uniques à vie : chaque code tiré est inscrit dans le registre « codes » (jamais modifié ni supprimé),
+     dans la même écriture atomique que l'inventaire. Si le code a déjà servi une fois, même pour un autre client
+     ou un inventaire supprimé depuis, l'écriture est refusée et un autre code est tiré. */
+  async function reserveCode(name){
+    const now = new Date().toISOString();
+    let regOk = true;
+    for(let tries = 0; tries < 15; tries++){
+      const code = genCode();
+      if(code[0] === "K") continue;
+      if(regOk){
+        const b = db.batch();
+        b.set(db.collection("codes").doc(code), {at: now, by: fbUser.uid});
+        b.set(mref(code), {name, createdAt: now, createdBy: fbUser.uid});
+        try{ await b.commit(); return code; }
+        catch(e){
+          if(!e || e.code !== "permission-denied") throw e;
+          /* Refus : soit le code a déjà servi, soit le registre n'est pas encore activé dans les règles Firebase */
+          const [r, m] = await Promise.all([db.collection("codes").doc(code).get({source:"server"}).catch(() => null), mref(code).get({source:"server"})]);
+          if((r && r.exists) || m.exists) continue;
+          regOk = false;
+        }
+      }
+      if((await mref(code).get({source:"server"})).exists) continue;
+      await mref(code).set({name, createdAt: now, createdBy: fbUser.uid});
+      return code;
+    }
+    throw new Error("Impossible de créer un code unique, réessaie.");
+  }
   function genCode(){ const a = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; let s = ""; const r = new Uint32Array(6); crypto.getRandomValues(r); r.forEach(x => { s += a[x % a.length]; }); return s; }
   async function createTeam(){
     flash("Création de la mission d’équipe…", "");
     try{
       await fbInit();
-      let code, tries = 0;
-      do{ code = genCode(); tries++; }while((await mref(code).get({source:"server"})).exists && tries < 5);
-      await mref(code).set({name: state.mission || "Mission", createdAt: new Date().toISOString(), createdBy: fbUser.uid});
+      const code = await reserveCode(state.mission || "Mission");
       state.team = {code, joinedAt: new Date().toISOString()}; state.sync = {lines:{}, zones:{}, logN:0}; lastErr = ""; lastDevW = 0;
       save(); startListeners(); runSync(); teamSheet();
       flash("Mission d’équipe créée : code " + code + ".", "ok");

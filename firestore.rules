@@ -4,6 +4,14 @@ service cloud.firestore {
 
     function signedIn() { return request.auth != null; }
 
+    // Registre des codes inventaire : un code ne sert qu'une fois, pour toujours
+    match /codes/{code} {
+      allow get: if signedIn();
+      allow list, update, delete: if false;
+      allow create: if signedIn() && code.size() == 6
+                    && request.resource.data.by == request.auth.uid;
+    }
+
     match /missions/{code} {
       allow get: if signedIn();
       allow list, update: if false;
