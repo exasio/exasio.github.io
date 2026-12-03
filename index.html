@@ -816,30 +816,7 @@ body:not(.control) .ctrlsrc{display:none}
   const pphZone = (s, z) => pphReal(sum(s.lines.filter(l => l.zone === z)), zoneSpan(s, z));
   function fmtDur(ms){ ms = Math.max(0, ms); const m = Math.round(ms/60000), h = Math.floor(m/60); return h ? h + " h " + String(m%60).padStart(2,"0") : m + " min"; }
   function esc(s){ return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
-  function zoneRegex(){ const p = (state.prefix||"Z").replace(/[.*+?^${}()|[\]\\]/g,"\\$&"); return new RegExp("^("+p+"\\d{1,6})(?:-([A-Z0-9]{6}))?$","i"); }
-  /* Étiquettes réservées : le code-barres porte le code de l’inventaire (Z001-7K3Q9P). Une étiquette d’un autre inventaire est refusée. */
-  function labelTag(){
-    if(state.team && state.team.code) return state.team.code;
-    if(BUREAU) return (state.srcCodes || []).find(c => c[0] !== "K") || "";
-    if(!state.lblTag){ state.lblTag = genCode(); save(); }
-    return state.lblTag;
-  }
-  function labelTagShow(){ return (state.team && state.team.code) || (BUREAU ? (state.srcCodes || []).find(c => c[0] !== "K") : state.lblTag) || ""; }
-  function zoneAccept(code){
-    const m = String(code).match(zoneRegex()); if(!m) return null;
-    const z = m[1].toUpperCase(), tag = (m[2] || "").toUpperCase();
-    if(!tag) return z;
-    const ok = [state.team && state.team.code, state.lblTag].concat(BUREAU ? (state.srcCodes || []) : []).filter(Boolean);
-    if(ok.includes(tag)) return z;
-    if(cam.on){ cam.block = code; cam.misses = 0; }
-    beep(false); flash("ÉTIQUETTE D’UN AUTRE INVENTAIRE : " + z + " (" + tag + ") refusée.", "bad");
-    openSheet('<h2>Étiquette d’un autre inventaire</h2><p class="num" style="font-size:22px;color:var(--ink)">'+esc(z)+' · '+esc(tag)+'</p>'+
-      '<p>Cette étiquette a été imprimée pour l’inventaire <b class="num">'+esc(tag)+'</b>, pas pour celui en cours'+(ok[0] ? ' (<b class="num">'+esc(ok[0])+'</b>)' : '')+'. Aucune zone n’a été ouverte.</p>'+
-      '<p>Retire-la du rayon et préviens le responsable. Pour compter cette zone, scanne la bonne étiquette ou ouvre la zone à la main (« Zones »).</p>'+
-      '<div class="btnrow"><button class="btn primary" id="zaOk">Compris</button></div>');
-    $("zaOk").onclick = closeSheet;
-    return null;
-  }
+  function zoneRegex(){ const p = (state.prefix||"Z").replace(/[.*+?^${}()|[\]\\]/g,"\\$&"); return new RegExp("^"+p+"\\d{1,6}$","i"); }
 
   /* Feedback */
   function getCtx(){
@@ -1080,7 +1057,7 @@ body:not(.control) .ctrlsrc{display:none}
     const code = raw.replace(/\s+/g,"");
     if(state.finished){ missionClosedError(code); return; }
     if(blockUnvalidated()) return;
-    if(zoneRegex().test(code)){ const z = zoneAccept(code); if(z) openZone(z); return; }
+    if(zoneRegex().test(code)){ openZone(code.toUpperCase()); return; }
     if(!state.zone){ zoneError(code); return; }
     if(state.check !== false && !eanValid(code)){ codeError(code, src); return; }
     const qty = qtyBuf === "" ? 1 : qEval(qtyBuf);
@@ -1386,7 +1363,7 @@ body:not(.control) .ctrlsrc{display:none}
       const keepCurrent = state.lines.length && !state.finished;
       if(!navigator.onLine){ if(keepCurrent){ flash("Hors ligne : connecté sans code inventaire. Crée le code dès que le réseau revient (log off puis log on).", "bad"); return true; } return err("Pas de réseau : impossible de créer un inventaire."); }
       await fbInit();
-      code = await reserveCode(state.mission || "Inventaire", keepCurrent ? state.lblTag : null);
+      code = await reserveCode(state.mission || "Inventaire");
       if(!keepCurrent){ if(state.lines.length) archiveCurrent(); const keepS = settingsOf(state); state = Object.assign(blank(), keepS); loadMaster(); }
       state.team = {code, joinedAt: new Date().toISOString()}; state.sync = {lines:{}, zones:{}, logN:0}; lastErr = ""; lastDevW = 0;
       save(); startListeners(); runSync();
@@ -1408,7 +1385,6 @@ body:not(.control) .ctrlsrc{display:none}
     if(state.lines.length && (cur || state.finished)){ if(!archiveCurrent()) return err("Mémoire pleine : exporte et supprime des archives."); }
     if(!state.lines.length || cur || state.finished){ const keepS = settingsOf(state); state = Object.assign(blank(), keepS); loadMaster(); }
     state.mission = state.mission || d.data().name || "";
-    if(d.data().lblTag) state.lblTag = d.data().lblTag;
     state.team = {code, joinedAt: new Date().toISOString()}; state.sync = {lines:{}, zones:{}, logN:0}; lastErr = ""; lastDevW = 0;
     save(); startListeners(); runSync();
     return true;
@@ -1955,6 +1931,33 @@ body:not(.control) .ctrlsrc{display:none}
     for(let i = 0; i < bits.length;){ if(bits[i] === "1"){ let k = i; while(bits[k] === "1") k++; rects += '<rect x="'+x+'" y="0" width="'+(k - i)+'" height="1"/>'; x += k - i; i = k; } else { x++; i++; } }
     return '<svg viewBox="0 0 '+w+' 1" preserveAspectRatio="none" style="width:100%;height:'+(hMm || 14)+'mm;display:block" shape-rendering="crispEdges">'+rects+'</svg>';
   }
+  /* Compteur d’étiquettes partagé : Firestore compteurs/etiquettes {Z: 50, …}, copie locale en secours */
+  const LBL_KEY = "comptage-lbl-last";
+  const lblLocal = () => { try{ return JSON.parse(localStorage.getItem(LBL_KEY)) || {}; }catch(e){ return {}; } };
+  async function lblLast(pre){
+    let n = parseInt(lblLocal()[pre], 10) || 0;
+    if(navigator.onLine){
+      try{ await fbInit(); const d = await db.collection("compteurs").doc("etiquettes").get({source: "server"}); if(d.exists) n = Math.max(n, parseInt(d.data()[pre], 10) || 0); }catch(e){}
+    }
+    return n;
+  }
+  async function lblSave(list){
+    const by = {};
+    list.forEach(z => { const m = String(z).match(/^(.*?)(\d+)$/); if(m){ const k = m[1].toUpperCase(); by[k] = Math.max(by[k] || 0, parseInt(m[2], 10)); } });
+    const nums = list.map(z => parseInt(String(z).replace(/^\D+/, ""), 10)).filter(n => n >= 0);
+    if(nums.length && !BUREAU){ const r = state.lblRange || [Infinity, 0]; state.lblRange = [Math.min(r[0], ...nums), Math.max(r[1], ...nums)]; save(); }
+    const loc = lblLocal(); Object.keys(by).forEach(k => { loc[k] = Math.max(parseInt(loc[k], 10) || 0, by[k]); });
+    try{ localStorage.setItem(LBL_KEY, JSON.stringify(loc)); }catch(e){}
+    if(!navigator.onLine) return;
+    try{
+      await fbInit(); const ref = db.collection("compteurs").doc("etiquettes");
+      await db.runTransaction(async t => {
+        const d = await t.get(ref), cur = d.exists ? d.data() : {}, up = {};
+        Object.keys(by).forEach(k => { if(by[k] > (parseInt(cur[k], 10) || 0)) up[k] = by[k]; });
+        if(Object.keys(up).length) t.set(ref, Object.assign(up, {at: new Date().toISOString()}), {merge: true});
+      });
+    }catch(e){}
+  }
   function zoneRange(prefix, from, to, width){
     const a = parseInt(from, 10), b = parseInt(to, 10), out = [];
     if(!(a >= 0) || !(b >= a) || b - a > 999) return out;
@@ -1971,24 +1974,23 @@ body:not(.control) .ctrlsrc{display:none}
     const pl = state.plan || [], px = state.prefix || "Z";
     openSheet('<h2>Étiquettes de zones</h2><p>Planche de codes-barres à imprimer sur papier adhésif A4. Chaque étiquette se scanne pour ouvrir sa zone.</p>'+
       '<label>Préfixe<input id="lbP" value="'+esc(px)+'" maxlength="4" autocomplete="off"></label>'+
-      '<div class="btnrow"><label style="flex:1">De<input id="lbA" inputmode="numeric" value="1"></label><label style="flex:1">À<input id="lbB" inputmode="numeric" value="'+(pl.length || 40)+'"></label></div>'+
+      '<div class="btnrow"><label style="flex:1">De<input id="lbA" inputmode="numeric" value=""></label><label style="flex:1">Nombre<input id="lbN" inputmode="numeric" value="'+(pl.length || 40)+'"></label><label style="flex:1">À<input id="lbB" inputmode="numeric" value=""></label></div>'+
+      '<p id="lbLast" style="font-size:13px;margin:0">Recherche de la dernière étiquette imprimée…</p>'+
       '<label>Format<select id="lbF">'+[["b62x40","Brother QL-820NWB · rouleau 62 mm (DK-22205) · 62 × 40 mm"],["b29x90","Brother QL-820NWB · rouleau 29 mm (DK-22210) · bande 29 × 90 mm, style rayon"],["b62x29","Brother QL-820NWB · prédécoupé DK-11209 · 62 × 29 mm"],["a29","Feuille A4 · 21 bandes 29 × 90 mm style rayon, à découper"],["21","Planche A4 · 21 étiquettes 63,5 × 38,1 mm"],["24","Planche A4 · 24 étiquettes 70 × 37 mm"],["8","Planche A4 · 8 grandes étiquettes 105 × 74 mm"]].map(([v, t]) => '<option value="'+v+'"'+((state.lblFmt || "b62x40") === v ? ' selected' : '')+'>'+t+'</option>').join("")+'</select></label>'+
       '<label class="chk"><input id="lbK" type="checkbox"'+(state.lblBox === false ? '' : ' checked')+'> Case « compté » à cocher sur l’étiquette</label>'+
       '<p id="lbHelp" style="font-size:13px;margin:0"></p>'+
       '<label class="chk"><input id="lbM" type="checkbox"'+(state.mission ? ' checked' : '')+'> Afficher le nom du client sur l’étiquette</label>'+
-      '<label class="chk"><input id="lbT" type="checkbox"'+(state.lblLock === false || (BUREAU && !labelTag()) ? '' : ' checked')+(BUREAU && !labelTag() ? ' disabled' : '')+'> Étiquettes réservées à cet inventaire'+(labelTagShow() ? ' (<b class="num">'+esc(labelTagShow())+'</b>)' : '')+' : refusées sur tout autre inventaire</label>'+
       (pl.length ? '<div class="btnrow"><button class="btn" id="lbPlan">Imprimer le plan de zones ('+pl.length+' zones)</button></div>' : '')+
       '<div class="btnrow"><button class="btn primary" id="lbGo">Imprimer / enregistrer en PDF</button></div><div class="btnrow"><button class="btn" id="lbNo">Fermer</button></div>');
     $("sheet").querySelectorAll("input,select").forEach(x => x.addEventListener("keydown", e => e.stopPropagation()));
     $("lbNo").onclick = () => BUREAU ? closeSheet() : $("menuBtn").click();
     const help = () => { const v = $("lbF").value; $("lbHelp").innerHTML = v[0] === "b" ? 'Une étiquette par zone. À l’impression : imprimante <b>Brother QL-820NWB</b>, papier <b>'+({b62x40:"62 mm (continu), longueur 40 mm", b29x90:"29 mm (continu), longueur 90 mm", b62x29:"29 mm × 62 mm (DK-11209)"})[v]+'</b>, marges <b>aucune</b>, échelle <b>100 %</b>.' : v === "a29" ? 'Feuille A4 ordinaire ou adhésive, 21 bandes par page avec traits de coupe. Marges <b>aucune</b>, échelle <b>100 %</b>.' : 'Planche A4 : imprimante de bureau, marges <b>aucune</b>, échelle <b>100 %</b>.'; };
     $("lbF").onchange = help; help();
-    let bcOf = z => z;
     const makeRoll = (list, v, mis, box) => {
       /* page = une étiquette ; la bande 29 × 90 est composée à l’horizontale puis tournée */
       const D = {b62x40: {pw: 62, ph: 40, w: 62, h: 40, rot: false, fs: 22, bh: 15}, b62x29: {pw: 62, ph: 29, w: 62, h: 29, rot: false, fs: 16, bh: 10}, b29x90: {pw: 29, ph: 90, w: 90, h: 29, rot: true, fs: 18, bh: 11}}[v];
       const lab = z => '<div class="rl" style="width:'+D.w+'mm;height:'+D.h+'mm'+(D.rot ? ';transform:translate('+D.pw+'mm,0) rotate(90deg);transform-origin:0 0' : '')+'">'+
-        '<div class="rlm">'+code128SVG(bcOf(z), D.bh)+'<div class="rlz" style="font-size:'+D.fs+'pt">'+esc(z)+'</div>'+(mis ? '<div class="rlc">'+mis+'</div>' : '')+'</div>'+
+        '<div class="rlm">'+code128SVG(z, D.bh)+'<div class="rlz" style="font-size:'+D.fs+'pt">'+esc(z)+'</div>'+(mis ? '<div class="rlc">'+mis+'</div>' : '')+'</div>'+
         (box ? '<div class="rlb"></div>' : '')+'</div>';
       const css = '<style>@page{size:'+D.pw+'mm '+D.ph+'mm;margin:0}.rp-page{width:'+D.pw+'mm;height:'+D.ph+'mm;overflow:hidden;position:relative;page-break-after:always;break-after:page}'+
         '.rl{box-sizing:border-box;padding:2mm 3mm;display:flex;align-items:center;gap:2.5mm;font-family:Roboto,Arial,sans-serif;position:absolute;top:0;left:0}'+
@@ -1997,14 +1999,12 @@ body:not(.control) .ctrlsrc{display:none}
       return css + list.map(z => '<div class="rp-page">'+lab(z)+'</div>').join("");
     };
     const make = list => {
-      const v = $("lbF").value, box = $("lbK").checked, tDis = $("lbT").disabled, lock = $("lbT").checked && !tDis, tag = lock ? labelTag() : "", showName = $("lbM").checked;
-      const showMis = showName || !!tag; closeSheet();
-      state.lblFmt = v; state.lblBox = box; if(!tDis) state.lblLock = lock;
-      const bc = z => tag ? z + "-" + tag : z; bcOf = bc;
-      const mtxt = () => [showName ? state.mission || "" : "", tag ? "Inv. " + tag : ""].filter(Boolean).join(" · ");
+      lblSave(list);
+      const v = $("lbF").value, showMis = $("lbM").checked, box = $("lbK").checked; closeSheet();
+      state.lblFmt = v; state.lblBox = box;
       if(v === "a29"){
         const one = makeRoll(["X"], "b29x90", "", false).split("<div class=\"rp-page\">")[0].replace(/@page\{[^}]*\}/, "@page{size:A4;margin:0}");
-        const m2 = showMis ? esc(mtxt()) : "";
+        const m2 = showMis ? esc(state.mission || "") : "";
         let pages = "";
         for(let i = 0; i < list.length; i += 21){
           pages += '<div class="a29p">' + list.slice(i, i + 21).map(z => '<div class="a29c">'+makeRoll([z], "b29x90", m2, box).replace(/^<style>[\s\S]*?<\/style>/, "").replace('class="rp-page"', 'class="rp-page a29in"')+'</div>').join("") + '</div>';
@@ -2013,21 +2013,32 @@ body:not(.control) .ctrlsrc{display:none}
         logAct("Étiquettes de zones imprimées (A4 bandes)", "", list[0] + "–" + list[list.length - 1], list.length, ""); save(); return;
       }
       if(v[0] === "b"){
-        printHTML(makeRoll(list, v, showMis ? esc(mtxt()) : "", box), "Etiquettes zones " + (state.mission || ""));
+        printHTML(makeRoll(list, v, showMis ? esc(state.mission || "") : "", box), "Etiquettes zones " + (state.mission || ""));
         logAct("Étiquettes de zones imprimées (" + v + ")", "", list[0] + "–" + list[list.length - 1], list.length, ""); save(); return;
       }
       const f = +v;
       const G = {21:{c:3, w:63.5, h:38.1, mt:15.15, ml:7.25, gx:2.5, bh:13, fs:20}, 24:{c:3, w:70, h:37, mt:4.5, ml:0, gx:0, bh:12, fs:20}, 8:{c:2, w:105, h:74, mt:0.5, ml:0, gx:0, bh:26, fs:40}}[f];
-      const mis = showMis ? esc(mtxt()) : "";
+      const mis = showMis ? esc(state.mission || "") : "";
       let pages = "";
       for(let i = 0; i < list.length; i += f){
         pages += '<div class="lbpage" style="padding:'+G.mt+'mm 0 0 '+G.ml+'mm;grid-template-columns:repeat('+G.c+','+G.w+'mm);grid-auto-rows:'+G.h+'mm;column-gap:'+G.gx+'mm">'+
-          list.slice(i, i + f).map(z => '<div class="lb"><div class="lbz" style="font-size:'+G.fs+'pt">'+esc(z)+(box ? ' <span class="lbk"></span>' : '')+'</div>'+code128SVG(bc(z), G.bh)+'<div class="lbm">'+mis+'</div></div>').join("")+'</div>';
+          list.slice(i, i + f).map(z => '<div class="lb"><div class="lbz" style="font-size:'+G.fs+'pt">'+esc(z)+(box ? ' <span class="lbk"></span>' : '')+'</div>'+code128SVG(z, G.bh)+'<div class="lbm">'+mis+'</div></div>').join("")+'</div>';
       }
       const css = '<style>@page{size:A4;margin:0}.lbpage{width:210mm;height:297mm;box-sizing:border-box;display:grid;align-content:start;page-break-after:always;overflow:hidden}.lb{box-sizing:border-box;padding:2.5mm 6mm;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:1mm;overflow:hidden;font-family:Roboto,Arial,sans-serif}.lbz{font-weight:700;letter-spacing:.06em;line-height:1}.lb svg{fill:#000;max-width:58mm}.lbm{font-size:7pt;color:#444;height:3mm}.lbk{display:inline-block;width:4mm;height:4mm;border:.35mm solid #000;vertical-align:middle;margin-left:2mm}</style>';
       printHTML(css + pages, "Etiquettes zones " + (state.mission || ""));
       logAct("Étiquettes de zones imprimées", "", list[0] + "–" + list[list.length - 1], list.length, ""); save();
     };
+    /* Numérotation continue : par défaut, on repart après la dernière étiquette imprimée (tous inventaires, tous terminaux) */
+    const fillFrom = async () => {
+      const pre = ($("lbP").value.trim() || "Z").toUpperCase(), last = await lblLast(pre);
+      if(!$("lbA")) return;
+      $("lbA").value = last + 1; syncB();
+      $("lbLast").innerHTML = last ? 'Dernière étiquette imprimée : <b class="num">'+esc(pre + String(last).padStart(3, "0"))+'</b>. Pour réimprimer une étiquette perdue, change « De ».' : 'Aucune étiquette imprimée avec ce préfixe pour l’instant.';
+    };
+    const syncB = () => { const a = parseInt($("lbA").value, 10), n = parseInt($("lbN").value, 10); if(a >= 0 && n > 0) $("lbB").value = a + n - 1; };
+    const syncN = () => { const a = parseInt($("lbA").value, 10), b = parseInt($("lbB").value, 10); if(a >= 0 && b >= a) $("lbN").value = b - a + 1; };
+    $("lbA").oninput = syncB; $("lbN").oninput = syncB; $("lbB").oninput = syncN; $("lbP").onchange = fillFrom;
+    fillFrom();
     $("lbGo").onclick = () => { const list = zoneRange($("lbP").value.trim().toUpperCase(), $("lbA").value, $("lbB").value); if(!list.length){ flash("Plage invalide (1 000 étiquettes au maximum).", "bad"); return; } make(list); };
     if($("lbPlan")) $("lbPlan").onclick = () => make(pl);
   }
@@ -2047,7 +2058,7 @@ body:not(.control) .ctrlsrc{display:none}
     const pl = state.plan || [], pr = planProgress();
     openSheet('<h2>Plan de zones</h2><p>Déclare les zones prévues : chaque terminal affiche l’avancement (« Zones 12/40 ») et le rapport signale les zones non comptées.'+(state.team ? ' En équipe, le plan est partagé avec tous les terminaux.' : '')+'</p>'+
       (pr ? '<div class="totals"><span><b class="num">'+pr.done+'</b> / '+pr.total+' faites</span></div>'+(pr.todo.length ? '<p><b>Restent :</b> <span class="num">'+esc(pr.todo.slice(0, 120).join(" "))+(pr.todo.length > 120 ? ' …' : '')+'</span></p>' : '<p><b>Toutes les zones prévues sont faites.</b></p>') : '')+
-      '<div class="btnrow"><label style="flex:1">Préfixe<input id="plP" value="'+esc(state.prefix || "Z")+'" maxlength="4"></label><label style="flex:1">De<input id="plA" inputmode="numeric" value="1"></label><label style="flex:1">À<input id="plB" inputmode="numeric" value="'+(pl.length || 40)+'"></label></div>'+
+      '<div class="btnrow"><label style="flex:1">Préfixe<input id="plP" value="'+esc(state.prefix || "Z")+'" maxlength="4"></label><label style="flex:1">De<input id="plA" inputmode="numeric" value="'+(state.lblRange ? state.lblRange[0] : 1)+'"></label><label style="flex:1">À<input id="plB" inputmode="numeric" value="'+(state.lblRange ? state.lblRange[1] : (pl.length || 40))+'"></label></div>'+
       '<label>Zones à exclure (séparées par des espaces)<input id="plX" placeholder="Z013 Z027" autocomplete="off"></label>'+
       '<div class="btnrow"><button class="btn primary" id="plOk">Enregistrer le plan</button>'+(pl.length ? '<button class="btn" id="plDel">Supprimer le plan</button>' : '')+'</div>'+
       '<div class="btnrow"><button class="btn" id="plLb">Imprimer les étiquettes</button><button class="btn" id="plNo">Fermer</button></div>');
@@ -2644,7 +2655,7 @@ body:not(.control) .ctrlsrc{display:none}
       '<div class="msec">Fin de mission</div>'+
       row("xFin", "lock", state.finished ? "Rouvrir la mission" : "Clôturer la mission", state.finished ? "" : "Bloque les scans", "red")+
       row("xNew", "add", "Nouvelle mission", "La mission actuelle est archivée", "red")+
-      '<p class="mver">EXASIO · Spécialiste d’inventaire<br>Version 97 du 03/12/2026</p>');
+      '<p class="mver">EXASIO · Spécialiste d’inventaire<br>Version 98 du 03/12/2026</p>');
     const keep = () => { state.check = $("mck").checked; state.autoBackup = $("mab").checked; state.bigQty = Math.max(2, parseInt($("mbq").value,10) || 50); state.confirm = $("mv").checked; state.hold = $("mhold").checked; state.keySound = $("mks").checked; state.mission = $("mn").value.trim(); state.prefix = ($("mp").value.trim() || "Z").toUpperCase(); save(); render(); };
     $("xNo").onclick = () => { keep(); closeSheet(); };
     $("xB").onclick = () => { beep(true); setTimeout(() => beep(true, "zone"), 500); setTimeout(() => beep(false), 1100); };
@@ -2693,7 +2704,7 @@ body:not(.control) .ctrlsrc{display:none}
   }
 
   /* Missions: archive instead of delete */
-  function settingsOf(s){ return {prefix:s.prefix, counter:s.counter, confirm:s.confirm, check:s.check, autoBackup:s.autoBackup, bigQty:s.bigQty, hold:s.hold, loggedIn:s.loggedIn, adminSession:s.adminSession, badge:s.badge, sessionStart:s.sessionStart, backup:s.backup, wake:s.wake, company:s.company, lblFmt:s.lblFmt, lblBox:s.lblBox, lblLock:s.lblLock, cumul:s.cumul, keySound:s.keySound}; }
+  function settingsOf(s){ return {prefix:s.prefix, counter:s.counter, confirm:s.confirm, check:s.check, autoBackup:s.autoBackup, bigQty:s.bigQty, hold:s.hold, loggedIn:s.loggedIn, adminSession:s.adminSession, badge:s.badge, sessionStart:s.sessionStart, backup:s.backup, wake:s.wake, company:s.company, lblFmt:s.lblFmt, lblBox:s.lblBox, cumul:s.cumul, keySound:s.keySound}; }
   function archiveCurrent(){
     if(!state.lines.length && !(state.log||[]).length) return true;
     const a = loadArch();
@@ -3227,7 +3238,7 @@ body:not(.control) .ctrlsrc{display:none}
   /* Codes inventaire uniques à vie : chaque code tiré est inscrit dans le registre « codes » (jamais modifié ni supprimé),
      dans la même écriture atomique que l'inventaire. Si le code a déjà servi une fois, même pour un autre client
      ou un inventaire supprimé depuis, l'écriture est refusée et un autre code est tiré. */
-  async function reserveCode(name, lblTag){
+  async function reserveCode(name){
     const now = new Date().toISOString();
     let regOk = true;
     for(let tries = 0; tries < 15; tries++){
@@ -3236,7 +3247,7 @@ body:not(.control) .ctrlsrc{display:none}
       if(regOk){
         const b = db.batch();
         b.set(db.collection("codes").doc(code), {at: now, by: fbUser.uid});
-        b.set(mref(code), Object.assign({name, createdAt: now, createdBy: fbUser.uid}, lblTag ? {lblTag} : {}));
+        b.set(mref(code), {name, createdAt: now, createdBy: fbUser.uid});
         try{ await b.commit(); return code; }
         catch(e){
           if(!e || e.code !== "permission-denied") throw e;
@@ -3247,7 +3258,7 @@ body:not(.control) .ctrlsrc{display:none}
         }
       }
       if((await mref(code).get({source:"server"})).exists) continue;
-      await mref(code).set(Object.assign({name, createdAt: now, createdBy: fbUser.uid}, lblTag ? {lblTag} : {}));
+      await mref(code).set({name, createdAt: now, createdBy: fbUser.uid});
       return code;
     }
     throw new Error("Impossible de créer un code unique, réessaie.");
@@ -3257,7 +3268,7 @@ body:not(.control) .ctrlsrc{display:none}
     flash("Création de la mission d’équipe…", "");
     try{
       await fbInit();
-      const code = await reserveCode(state.mission || "Mission", state.lblTag);
+      const code = await reserveCode(state.mission || "Mission");
       state.team = {code, joinedAt: new Date().toISOString()}; state.sync = {lines:{}, zones:{}, logN:0}; lastErr = ""; lastDevW = 0;
       save(); startListeners(); runSync(); teamSheet();
       flash("Mission d’équipe créée : code " + code + ".", "ok");
@@ -3274,7 +3285,7 @@ body:not(.control) .ctrlsrc{display:none}
       const go = () => {
         if(state.lines.length && !archiveCurrent()){ flash("Archivage impossible (mémoire pleine).", "bad"); return; }
         state = Object.assign(blank(), settingsOf(state));
-        loadMaster(); state.mission = d.data().name || ""; if(d.data().lblTag) state.lblTag = d.data().lblTag; state.team = {code, joinedAt: new Date().toISOString()}; state.sync = {lines:{}, zones:{}, logN:0};
+        loadMaster(); state.mission = d.data().name || ""; state.team = {code, joinedAt: new Date().toISOString()}; state.sync = {lines:{}, zones:{}, logN:0};
         lastErr = ""; lastDevW = 0; qtyBuf = ""; save(); render(); startListeners(); runSync(); teamSheet();
         flash("Tu as rejoint la mission " + code + ". Scanne ta première zone.", "ok");
       };
@@ -3516,8 +3527,7 @@ body:not(.control) .ctrlsrc{display:none}
   function controlScan(code, src){
     code = String(code || "").replace(/\s+/g, ""); if(!code) return;
     if(zoneRegex().test(code)){
-      const z = zoneAccept(code); if(!z) return;
-      const zl = ctrlLines().filter(l => l.zone === z);
+      const z = code.toUpperCase(), zl = ctrlLines().filter(l => l.zone === z);
       const done = zl.length > 0 || (state.closed || []).includes(z) || CTRL.closed.has(z) || !!((state.zoneTimes || {})[z]);
       if(done){ beep(true, "zone"); flash("✓ Zone " + z + " FAITE : " + fmtLines(zl.length) + ", " + fmtQty(sum(zl)) + ".", "ok"); zoneDetail(z, "code", zl); }
       else { beep(false); flash("✗ Zone " + z + " PAS ENCORE comptée" + (CTRL.lines.length || state.lines.length ? "." : " (aucune donnée : vérifie le code inventaire et le réseau)."), "bad"); }

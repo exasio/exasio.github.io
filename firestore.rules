@@ -12,6 +12,13 @@ service cloud.firestore {
                     && request.resource.data.by == request.auth.uid;
     }
 
+    // Compteur des étiquettes de zones : dernier numéro imprimé par préfixe, partagé entre terminaux
+    match /compteurs/{id} {
+      allow get: if signedIn();
+      allow list, delete: if false;
+      allow create, update: if signedIn() && id == 'etiquettes';
+    }
+
     match /missions/{code} {
       allow get: if signedIn();
       allow list, update: if false;
